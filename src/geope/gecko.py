@@ -25,6 +25,7 @@ from .objectives import (
     as_weighted_sum,
 )
 from .parameters import Parameters
+from .units import AMPLITUDE, UnitsError, contains_quantity, reject_quantity
 from .utils.callbacks import normalize_callbacks, run_callbacks
 from .utils.history import History
 
@@ -386,6 +387,16 @@ class Gecko:
         Returns:
             A tuple ``(success, iters)``.
         """
+        if self._real_params:
+            if contains_quantity(delta):
+                raise UnitsError(
+                    "`delta` in experimental space carries no unit in this "
+                    "release: pass it bare."
+                )
+        elif self.params.conversion is not None:
+            delta = self.params.conversion.to_internal(delta, AMPLITUDE, "delta")
+        else:
+            reject_quantity(delta, "delta")
         return self._null_space_optimisation(
             Robustness(
                 parameter_labels=parameter_labels,
@@ -442,6 +453,18 @@ class Gecko:
             ValueError: If an unsupported `method` is provided, or if a
                 label-keyed dict is passed under ``param_transform``.
         """
+        if self._real_params:
+            if contains_quantity(parameter_bounds):
+                raise UnitsError(
+                    "Index-keyed `bound` takes experimental parameters, which "
+                    "carry no unit in this release: pass bare bounds."
+                )
+        elif self.params.conversion is not None:
+            parameter_bounds = self.params.conversion.to_internal(
+                parameter_bounds, AMPLITUDE, "parameter_bounds"
+            )
+        else:
+            reject_quantity(parameter_bounds, "parameter_bounds")
         if method == "projected_gradient" or method == "pg":
             objective = BoundViolation(parameter_bounds)
         elif method == "mid_point" or method == "mp":
@@ -509,7 +532,9 @@ class Gecko:
         if multiplier == 1:
             return
         self.params.piecewise_steps = self.params.piecewise_steps * multiplier
-        self.params.delta_t = self.params.delta_t / multiplier
+        # Written to the internal float directly: with units on, the public
+        # setter expects a time quantity, and this is an internal rescaling.
+        self.params._delta_t = self.params.delta_t / multiplier
         self.params.parameters = np.repeat(
             np.asarray(self.params.parameters), multiplier, axis=0
         )

@@ -47,8 +47,47 @@ import jax.numpy as jnp
 import numpy as np
 from jax import Array
 
+from .units import (
+    AMPLITUDE,
+    Quantity,
+    UnitsError,
+    contains_quantity,
+    convert_if_quantity,
+)
+
 if TYPE_CHECKING:
     from .parameters import Parameters
+
+
+def _to_internal_amplitude(params: Parameters, value, name: str):
+    """Convert a dimensioned objective attribute to internal amplitudes.
+
+    Objectives are built both by the `Gecko` wrappers — which have already
+    converted their own arguments — and straight from user code via
+    `Gecko.optimize`, so this is permissive like
+    :func:`~geope.units.convert_if_quantity`: a quantity is converted and a bare
+    value is taken as internal and passed through.
+
+    Args:
+        params: The `Parameters` the objective is being built against.
+        value: The attribute, walked through dicts, lists and tuples.
+        name: The attribute's name, for error messages.
+
+    Returns:
+        ``value`` with every quantity replaced by its internal value.
+
+    Raises:
+        UnitsError: If a quantity is passed under ``param_transform``, where
+            experimental parameters carry no unit, or while units are off.
+    """
+    if not contains_quantity(value):
+        return value
+    if params.param_transform is not None:
+        raise UnitsError(
+            f"`{name}` in experimental space carries no unit in this "
+            "release: pass it bare."
+        )
+    return convert_if_quantity(params.conversion, value, AMPLITUDE, name)
 
 
 def _is_zero(value) -> bool:
@@ -347,8 +386,10 @@ def resolve_bounds(params: Parameters, bounds: tuple) -> tuple[np.ndarray, np.nd
 
     Raises:
         ValueError: If label keys are passed under ``param_transform``.
+        UnitsError: If the bounds carry a unit while units are off, or under
+            ``param_transform``.
     """
-    bounds = dict(bounds)
+    bounds = _to_internal_amplitude(params, dict(bounds), "bounds")
     if params.param_transform is not None:
         if any(isinstance(key, str) for key in bounds):
             raise ValueError(
@@ -540,13 +581,14 @@ class Robustness(Objective):
             ``param_transform``).
         parameter_indices: Column indices $P$, the alternative to labels. One of
             the two is required.
-        delta: Half-width $\\Delta$ of the perturbation box.
+        delta: Half-width $\\Delta$ of the perturbation box. With units on, an
+            amplitude quantity (e.g. ``5 * MHz``); a bare value is internal.
         num_samples: Samples per parameter.
     """
 
     parameter_labels: tuple[str, ...] | None = None
     parameter_indices: tuple[int, ...] | None = None
-    delta: float = 0.01
+    delta: float | Quantity = 0.01
     num_samples: int = 5
 
     name = "robustness"
@@ -574,7 +616,8 @@ class Robustness(Objective):
             )
         fidelity_at = params.manifold.fidelity_at
         delta_t = jnp.asarray(params.delta_t, dtype=jnp.float64)
-        samples = jnp.linspace(-self.delta, self.delta, self.num_samples)
+        delta = _to_internal_amplitude(params, self.delta, "delta")
+        samples = jnp.linspace(-delta, delta, self.num_samples)
         grids = jnp.meshgrid(*([samples] * len(columns)), indexing="ij")
         offsets = jnp.stack([grid.ravel() for grid in grids], axis=-1)
 
@@ -611,7 +654,9 @@ class BoundViolation(Objective):
         bounds: In projected space, ``{label: (min, max)}``; under
             ``param_transform``, ``{index: (min, max)}`` (the ``pulse_constraints``
             convention). Unlisted columns are unbounded. Stored as a tuple of
-            pairs, so the spec stays immutable.
+            pairs, so the spec stays immutable. With units on, the bounds may be
+            amplitude quantities (e.g. ``(-5 * MHz, 5 * MHz)``); bare values are
+            internal.
     """
 
     bounds: tuple
