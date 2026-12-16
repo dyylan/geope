@@ -15,7 +15,8 @@ Tested items:
   Integration:
     - Parameters (delta_t trigger, strict mode, delta_t property, physical)
     - Geope.init / add_parameters, Grape.init
-    - Gecko.bound / robust / subdivision
+    - Gecko.bound / robust / optimize / subdivision
+    - Objective specs (Robustness.delta, BoundViolation/BoundMidpoint bounds)
     - History.best_basis_coefficients under a step-dependent transform
 """
 
@@ -27,7 +28,17 @@ import scipy.constants
 
 jax.config.update("jax_enable_x64", True)
 
-from geope import Gecko, Geope, Grape, History, Parameters, construct_full_pauli_basis
+from geope import (
+    BoundViolation,
+    Gecko,
+    Geope,
+    Grape,
+    History,
+    Parameters,
+    Robustness,
+    construct_full_pauli_basis,
+)
+from geope.objectives import resolve_bounds
 from geope.units import (
     AMPLITUDE,
     TIME,
@@ -588,6 +599,67 @@ class TestOptimisersInStrictMode:
         gr.init(init_parameters=full * MHz)
         np.testing.assert_allclose(p.parameters[:, p.projected_indices], expected)
         np.testing.assert_allclose(gr.drift_parameters, p.drift_parameters)
+
+
+# ---------------------------------------------------------------------------
+# 8b. Objectives built directly
+# ---------------------------------------------------------------------------
+
+
+def _projected(params):
+    return np.real(np.asarray(params.parameters)[:, params.projected_indices])
+
+
+class TestObjectivesInStrictMode:
+    """Cost specs carry units of their own, not just the `Gecko` wrappers."""
+
+    def test_robustness_delta_accepts_a_quantity(self):
+        p = physical_tfim()
+        phi = jnp.asarray(_projected(p))
+        internal = p.conversion.to_internal(0.5 * MHz, AMPLITUDE, "delta")
+
+        physical_cost = Robustness(parameter_labels=["XI"], delta=0.5 * MHz).build(p)
+        internal_cost = Robustness(parameter_labels=["XI"], delta=internal).build(p)
+        bare_cost = Robustness(parameter_labels=["XI"], delta=0.5).build(p)
+
+        np.testing.assert_allclose(physical_cost(phi), internal_cost(phi))
+        # A bare 0.5 is internal, a far wider box than 0.5 MHz.
+        assert not np.isclose(physical_cost(phi), bare_cost(phi))
+
+    def test_bounds_accept_quantities(self):
+        p = physical_tfim()
+        lower, upper = resolve_bounds(p, {"x": (-20 * MHz, 20 * MHz)}.items())
+        internal = p.conversion.to_internal(20 * MHz, AMPLITUDE, "bounds")
+        np.testing.assert_allclose(upper[np.isfinite(upper)], internal)
+        np.testing.assert_allclose(lower[np.isfinite(lower)], -internal)
+
+    def test_optimize_accepts_objectives_carrying_units(self):
+        p = physical_tfim()
+        gk = Gecko(p)
+        gk.optimize(
+            BoundViolation({"x": (-20 * MHz, 20 * MHz)}.items())
+            + Robustness(parameter_labels=["XI"], delta=0.5 * MHz),
+            max_steps=2,
+        )
+        assert np.all(np.isfinite(p.parameters))
+
+    def test_objectives_refuse_quantities_when_units_are_off(self):
+        p = tfim(1.0, {(1, 2): {"zz": 0.5}})
+        with pytest.raises(UnitsError, match="`delta`"):
+            Robustness(parameter_labels=["XI"], delta=1 * MHz).build(p)
+        with pytest.raises(UnitsError, match="`bounds`"):
+            BoundViolation({"x": (-1 * MHz, 1 * MHz)}.items()).build(p)
+
+    def test_objectives_stay_bare_in_experimental_space(self):
+        p = physical_tfim(
+            param_transform=lambda phi: phi,
+            transform_unit=MHz,
+            init_values=np.full((N_STEPS, 4), 0.2),
+        )
+        with pytest.raises(UnitsError, match="`delta`.*experimental"):
+            Robustness(parameter_indices=(0,), delta=1 * MHz).build(p)
+        with pytest.raises(UnitsError, match="`bounds`.*experimental"):
+            BoundViolation({0: (-1 * MHz, 1 * MHz)}.items()).build(p)
 
 
 # ---------------------------------------------------------------------------
