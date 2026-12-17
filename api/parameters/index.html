@@ -1294,7 +1294,8 @@ such as <code>Geope</code> updates in place.</p>
               <div class="doc-md-description">
                 <p>Duration of each segment, as the internal (dimensionless)
 float the optimisers consume. With units on it is <code>1.0</code> at
-construction; assign a time quantity to change it.</p>
+construction; assign a time quantity to change it. Assignment
+recomputes a live <code>fidelity</code> at the new duration.</p>
               </div>
             </td>
           </tr>
@@ -1802,10 +1803,12 @@ errors defaults to 'strict'.</p>
 
     <div class="doc doc-contents ">
 
-        <p>Current parameters mapped through <code>param_transform</code> if set.</p>
-<p>Returns the induced basis coefficients corresponding to the
-current <code>self.parameters</code>. If <code>param_transform</code> is <code>None</code>
-this is just the current parameters.</p>
+        <p>Hamiltonian amplitudes <span class="arithmatex">\(c\)</span> in <span class="arithmatex">\(H_g = \sum_k c_{g,k} G_k\)</span>.</p>
+<p>The current parameters mapped through <code>param_transform</code> when one is
+set, and the parameters themselves otherwise. These are amplitudes, not
+rotation angles: the segment is <span class="arithmatex">\(\exp(-i\,\Delta t\,H_g)\)</span>, so the
+duration :attr:<code>delta_t</code> is a separate quantity and is deliberately
+<em>not</em> folded in here.</p>
 
     </div>
 
@@ -1832,6 +1835,35 @@ this is just the current parameters.</p>
 <span class="arithmatex">\(1/\omega_0\)</span> — exactly <code>1.0</code> at construction — and the physical
 value is <code>params.physical.delta_t</code>. Assign to change the duration:
 a positive float when units are off, a time quantity when they are on.</p>
+<p>The optimisers pass it to their jitted steps as a traced argument, so a
+new value needs no recompile; what assignment must keep in step is the
+live <code>fidelity</code>, which describes <code>(parameters, delta_t)</code> and is read
+by an optimiser's convergence test before it takes a step. Left alone it
+would describe the old duration, so it is recomputed here (one
+propagator).</p>
+
+
+<p><span class="doc-section-title">Raises:</span></p>
+    <table>
+      <thead>
+        <tr>
+          <th>Type</th>
+          <th>Description</th>
+        </tr>
+      </thead>
+      <tbody>
+          <tr class="doc-section-item">
+            <td>
+                  <code><span title="ValueError">ValueError</span></code>
+            </td>
+            <td>
+              <div class="doc-md-description">
+                <p>On assignment of a non-positive value.</p>
+              </div>
+            </td>
+          </tr>
+      </tbody>
+    </table>
 
     </div>
 

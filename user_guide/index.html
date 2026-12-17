@@ -2408,7 +2408,7 @@ mathematics the geometry layer now owns, and were removed. Their replacements:</
 </tr>
 <tr>
 <td><code>delta_t</code></td>
-<td>segment duration <span class="arithmatex">\(\Delta t\)</span>, so <span class="arithmatex">\(U_g = \exp(-i\,\Delta t\,H_g)\)</span>; defaults to <code>1.0</code>. A bare number is internal; a time quantity such as <code>25 * ns</code> turns <a href="#physical-units">physical units</a> on</td>
+<td>segment duration <span class="arithmatex">\(\Delta t\)</span>, so <span class="arithmatex">\(U_g = \exp(-i\,\Delta t\,H_g)\)</span>; defaults to <code>1.0</code>. A bare number is internal; a time quantity such as <code>25 * ns</code> turns <a href="#physical-units">physical units</a> on. Settable after construction, which recomputes a live <code>params.fidelity</code> at the new duration (no recompile: the optimisers pass it as a traced argument). <code>params.total_time</code> is <code>piecewise_steps * delta_t</code>.</td>
 </tr>
 <tr>
 <td><code>fixed_drift</code></td>
@@ -2721,13 +2721,14 @@ gone; each has a home on the manifold:</p>
 </tr>
 </tbody>
 </table>
-<p>The iteration cap, the line search, and the three run-control knobs are arguments of <code>optimize</code>, not constructor fields:</p>
-<div class="highlight"><pre><span></span><code><span class="kn">from</span><span class="w"> </span><span class="nn">geope</span><span class="w"> </span><span class="kn">import</span> <span class="n">ApproximateQuadraticArmijo</span><span class="p">,</span> <span class="n">Armijo</span><span class="p">,</span> <span class="n">GoldenSection</span><span class="p">,</span> <span class="n">QuadraticArmijo</span>
+<p>The iteration cap, the line search, the three run-control knobs and the least-squares configuration are arguments of <code>optimize</code>, not constructor fields:</p>
+<div class="highlight"><pre><span></span><code><span class="kn">from</span><span class="w"> </span><span class="nn">geope</span><span class="w"> </span><span class="kn">import</span> <span class="n">ApproximateQuadraticArmijo</span><span class="p">,</span> <span class="n">Armijo</span><span class="p">,</span> <span class="n">Constant</span><span class="p">,</span> <span class="n">GoldenSection</span><span class="p">,</span> <span class="n">QuadraticArmijo</span>
 
 <span class="n">optimize</span><span class="p">(</span><span class="n">max_steps</span><span class="o">=</span><span class="mi">1000</span><span class="p">,</span>
-         <span class="n">line_search</span><span class="o">=</span><span class="n">GoldenSection</span><span class="p">(),</span>        <span class="c1"># default; or Armijo(), QuadraticArmijo()</span>
+         <span class="n">line_search</span><span class="o">=</span><span class="n">Armijo</span><span class="p">(),</span>               <span class="c1"># default; or GoldenSection(), QuadraticArmijo(), Constant()</span>
          <span class="n">precision</span><span class="o">=</span><span class="mf">0.9999999</span><span class="p">,</span>
-         <span class="n">max_step_size</span><span class="o">=</span><span class="mf">0.9</span><span class="p">,</span> <span class="n">gram_schmidt_step_size</span><span class="o">=</span><span class="mf">1.3</span><span class="p">)</span>
+         <span class="n">max_step_size</span><span class="o">=</span><span class="mf">1.0</span><span class="p">,</span> <span class="n">gram_schmidt_step_size</span><span class="o">=</span><span class="mf">1.3</span><span class="p">,</span>
+         <span class="n">least_squares_args</span><span class="o">=</span><span class="kc">None</span><span class="p">)</span>            <span class="c1"># e.g. {"method": "lm"}</span>
 </code></pre></div>
 <table>
 <thead>
@@ -2743,7 +2744,7 @@ gone; each has a home on the manifold:</p>
 </tr>
 <tr>
 <td><code>line_search</code></td>
-<td>a <code>LineSearch</code> object tuning the geodesic step size; defaults to <code>GoldenSection()</code></td>
+<td>a <code>LineSearch</code> object tuning the geodesic step size; defaults to <code>Armijo()</code></td>
 </tr>
 <tr>
 <td><code>precision</code></td>
@@ -2751,26 +2752,87 @@ gone; each has a home on the manifold:</p>
 </tr>
 <tr>
 <td><code>max_step_size</code></td>
-<td>maximum line-search step (baked into the JIT; changing it recompiles)</td>
+<td>maximum line-search step. For the normalised <code>"svd"</code> solve (the default), the longest step moves the pulse by <code>max_step_size / (sqrt(N_g) · delta_t)</code> in parameter space — per unit of total duration, whatever the scale of the least-squares solution; with <code>least_squares_args={"normalized": False}</code>, and always for <code>"lm"</code>, it is <span class="arithmatex">\(\alpha_{\max}\)</span> itself, where <span class="arithmatex">\(\alpha = 1\)</span> is the full Gauss–Newton step (for <code>"lm"</code>, the accepted trust-region step) (baked into the JIT; changing it recompiles)</td>
 </tr>
 <tr>
 <td><code>gram_schmidt_step_size</code></td>
-<td>step size for the Gram–Schmidt fallback (host-side; a falsy value disables it)</td>
+<td>step size for the Gram–Schmidt fallback, also per unit of total duration (host-side; a falsy value disables it)</td>
+</tr>
+<tr>
+<td><code>least_squares_args</code></td>
+<td>keyword arguments of <code>geope.geope.least_squares</code>, the per-step solve for the search direction (see below); <code>None</code> uses its defaults (baked into the JIT; changing it recompiles)</td>
 </tr>
 </tbody>
 </table>
+<p>The least-squares solve is configured by a plain dict:</p>
+<table>
+<thead>
+<tr>
+<th><code>least_squares_args</code> key</th>
+<th>Default</th>
+<th>Description</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>method</code></td>
+<td><code>"svd"</code></td>
+<td><code>"svd"</code>: <code>jnp.linalg.lstsq</code>. <code>"lm"</code>: the trust-region Levenberg–Marquardt step of Moré (1978), <span class="arithmatex">\(x = \arg\min_{\lVert x\rVert\le\Delta}\lVert Ax-b\rVert\)</span>, read as a Gauss–Newton step on the squared geodesic distance — see below</td>
+</tr>
+<tr>
+<td><code>svd_cutoff</code></td>
+<td><code>None</code></td>
+<td>condition-number cap of the <code>"svd"</code> solve: singular values below <span class="arithmatex">\(\sigma_0/\)</span><code>svd_cutoff</code> are discarded. <code>None</code> keeps the <code>lstsq</code> default, <span class="arithmatex">\(\varepsilon\max(M,N)\)</span> relative, which <code>"lm"</code> always uses (for the numerical rank only)</td>
+</tr>
+<tr>
+<td><code>lm_maxiter</code></td>
+<td><code>10</code></td>
+<td>maximum number of trial steps per GEOPE step for <code>"lm"</code>, each one propagator and one <code>logm</code>; if none is accepted, the last (shortest) is used</td>
+</tr>
+<tr>
+<td><code>lm_radius_init</code></td>
+<td><code>100.0</code></td>
+<td>the first radius of a run for <code>"lm"</code>, relative to the scaled size <span class="arithmatex">\(\lVert Dx_0\rVert\)</span> of the pulse the run starts from (MINPACK's <code>factor</code>, and its default); for a zero pulse, the radius itself — see below</td>
+</tr>
+<tr>
+<td><code>normalized</code></td>
+<td><code>True</code></td>
+<td>not an argument of the solve, which always returns the solution at its least-squares scale, but of the <code>"svd"</code> bracket: <code>True</code> uses <span class="arithmatex">\([0, \texttt{max\_step\_size}/(\sqrt{N_g}\,\lVert\mathrm{sol}\rVert\,\Delta t)]\)</span>, whose far end is a step of fixed length in parameter space, so the bracket means the same thing at every step (and is empty if the solution vanishes). <code>False</code> brackets on <span class="arithmatex">\([0, \texttt{max\_step\_size}]\)</span> instead. Ignored by <code>"lm"</code>, which always brackets on <span class="arithmatex">\([0, \texttt{max\_step\_size}]\)</span>: an LM step's length is its trust region's</td>
+</tr>
+</tbody>
+</table>
+<p><strong>The <code>"lm"</code> controller</strong> follows Moré's Algorithm (7.1), in the solve's own coordinates (after any constraint expander). For the current radius <span class="arithmatex">\(\Delta\)</span> it takes the undamped step if that fits within <span class="arithmatex">\((1+\sigma)\Delta\)</span>, <span class="arithmatex">\(\sigma = 0.1\)</span>, and otherwise the damped step <span class="arithmatex">\((A^\dagger A+\lambda D^2)^{-1}A^\dagger b\)</span> whose scaled length <span class="arithmatex">\(\lVert Dx\rVert\)</span> matches <span class="arithmatex">\(\Delta\)</span> to within <span class="arithmatex">\(\sigma\Delta\)</span>, finding <span class="arithmatex">\(\lambda\)</span> by Moré's safeguarded Hebden iteration. One SVD of <span class="arithmatex">\(AD^{-1}\)</span> serves every <span class="arithmatex">\(\lambda\)</span>, so choosing it costs no propagator. Each trial is scored by the gain ratio</p>
+<div class="arithmatex">\[\rho = \frac{1 - F(x)/F_0}{(\lVert Ax\rVert^2 + 2\lambda\lVert Dx\rVert^2)/\lVert b\rVert^2},\]</div>
+<p>actual over predicted reduction, both relative so that the constant of <code>Manifold.coefficients</code> cancels. The trial is accepted when <span class="arithmatex">\(\rho &gt; 10^{-4}\)</span>; the radius shrinks by Moré's quadratic-fit factor <span class="arithmatex">\(\mu \in [0.1, 0.5]\)</span> when <span class="arithmatex">\(\rho \le \tfrac14\)</span>, grows to <span class="arithmatex">\(2\lVert Dx\rVert\)</span> when <span class="arithmatex">\(\rho \ge \tfrac34\)</span> (or the step was undamped), and is otherwise left alone. A rejected trial retries at the same point with the shrunk radius.</p>
+<p>The scaling <span class="arithmatex">\(D = \mathrm{diag}(d)\)</span> is Moré's (§6): <span class="arithmatex">\(d_i\)</span> tracks the largest norm column <span class="arithmatex">\(i\)</span> of <span class="arithmatex">\(A\)</span> has had over the run — the square root of the Gauss–Newton curvature <span class="arithmatex">\((A^\dagger A)_{ii}\)</span> along that unknown — and never shrinks, with a column not yet seen to move floored at 1. A stiffer unknown thus gets a shorter axis of the trust region and a heavier penalty, which makes the step invariant to rescaling an unknown: <span class="arithmatex">\(A \to AS\)</span> takes <span class="arithmatex">\(D \to DS\)</span>, leaving <span class="arithmatex">\(AD^{-1}\)</span>, and the step in the pulse's own units, unchanged. With unit-norm Pauli generators every column of <span class="arithmatex">\(A\)</span> is a conjugated generator, so its norm is the same to well under a percent and <span class="arithmatex">\(D\)</span> is close to a multiple of <span class="arithmatex">\(I\)</span>; it earns its keep with generators of unequal norm, such as spin-boson bases, or a <code>param_transform</code> whose unknowns live on different scales.</p>
+<p>The radius and the scaling are carried from one step to the next in <code>geope.line_search_state</code> (<code>"lm_radius"</code> and <code>"lm_scale"</code>, one entry per unknown): the solve takes the threaded state and returns it updated, and the line search's own state is laid over it. Both restart with that state on every <code>optimize()</code>.</p>
+<p>The first radius of a run is MINPACK's: <code>lm_radius_init</code> times the scaled size <span class="arithmatex">\(\lVert Dx_0\rVert\)</span> of the pulse the run starts from, <span class="arithmatex">\(x_0\)</span> being its solvable columns in the solve's unknowns (through a constraint expander by least squares), or <code>lm_radius_init</code> itself for a zero pulse. It is deliberately not tied to the undamped Gauss–Newton step, which is longest exactly where <span class="arithmatex">\(A\)</span> is worst conditioned: from a near-zero pulse (<code>init_spread=0.01</code>) that step can be <span class="arithmatex">\(10^4\)</span> long, with a model that is already wrong at a thousandth of it. A radius that starts there shrinks by at most <span class="arithmatex">\(10\times\)</span> per trial, and the first trial with <span class="arithmatex">\(\rho &gt; 10^{-4}\)</span>, a nearly random point with controls hundreds of radians strong, is accepted; the run then crawls, because out there the model holds only for tiny steps (2-qubit Haar target, <span class="arithmatex">\(x, y\)</span> on qubit 1 plus a Heisenberg coupling, 75 segments: 3 of 5 seeds unconverged after 500 steps that way, against 4–11 steps now).</p>
+<p>Steps to <span class="arithmatex">\(F &gt; 1-10^{-7}\)</span> with <code>Armijo</code>, seeds 0–5: on a 2-qubit CNOT with 4 segments, 6–10 for <code>"svd"</code> against 4–5 for <code>"lm"</code>; on a 3-qubit QFT with 12 segments, 27–37 against 8–10. Each <code>"lm"</code> step also pays one propagator and one <code>logm</code> per trial.</p>
+<p>An unknown key or invalid value raises in <code>optimize</code>, before anything compiles. The reported <code>step_size</code> (and <code>History.step_sizes</code>) is in units of the least-squares solution in both modes: with <code>normalized=False</code> it is a fraction of the full Gauss–Newton step. Because normalising goes through the bracket, a line search's own absolute tolerances (<code>GoldenSection.tol</code>, <code>t_min</code>) are in those units too. One redundancy to be aware of: with <code>"lm"</code> and an Armijo-family search, the first Armijo trial at <span class="arithmatex">\(\alpha = 1\)</span> re-evaluates the point LM has just accepted. That trial cannot be skipped — its distance is what <code>optimize</code> tests for progress — but the backtracking behind it is next to pointless, since an accepted LM step (<span class="arithmatex">\(\rho &gt; 10^{-4}\)</span>) passes the Armijo test unless <span class="arithmatex">\(\rho &lt; 2\cdot10^{-4}\)</span> (the slope is at most twice the predicted reduction); <code>Constant()</code> drops it (see below).</p>
 <p>The line searches are immutable config objects (frozen dataclasses):</p>
 <ul>
-<li><code>GoldenSection(tol=1e-5)</code> — golden-section search (the default). Like every line search it reports a per-step evaluation count in its state (<code>{"n_eval"}</code>).</li>
-<li><code>Armijo(c1=1e-4, beta=0.5, t_min=1e-8)</code> — first-order backtracking Armijo on the squared geodesic distance. It seeds at the full bracket step <span class="arithmatex">\(\alpha_{\max}\)</span> and backtracks, taking the slope from the objective value alone (<span class="arithmatex">\(s = -2F_0\)</span>, exact under the tangent matching <span class="arithmatex">\(\Omega = -A\)</span>), so it forms no derivative of the product unitary. Works in every mode, <code>param_transform</code> included.</li>
-<li><code>QuadraticArmijo(c1=1e-4, beta=0.5, t_min=1e-8)</code> — geometry-aware second-order line search: seeds the step from the SU(N) curvature (clipped to the bracket, falling back to the full step when the curvature is non-positive) and enforces sufficient decrease with Armijo backtracking (standard/projective mode only).</li>
+<li><code>GoldenSection(tol=1e-5)</code> — golden-section search. Like every line search it reports a per-step evaluation count in its state (<code>{"n_eval"}</code>).</li>
+<li><code>Armijo(c1=1e-4, beta=0.5, t_min=1e-8, radius_factor=100.0)</code> — first-order backtracking Armijo on the squared geodesic distance (the default). It seeds at the full bracket step <span class="arithmatex">\(\alpha_{\max}\)</span> and backtracks, taking the slope from the objective value alone (<span class="arithmatex">\(s = -2F_0\)</span>, exact under the tangent matching <span class="arithmatex">\(\Omega = -A\)</span>), so it forms no derivative of the product unitary. Works in every mode, <code>param_transform</code> included.</li>
+<li><code>QuadraticArmijo(c1=1e-4, beta=0.5, t_min=1e-8, concave_guard=True, radius_factor=100.0)</code> — geometry-aware second-order line search: seeds the step at the minimiser <span class="arithmatex">\(-s/q\)</span> of the local quadratic model built from the SU(N) curvature, clipped to the bracket, and enforces sufficient decrease with Armijo backtracking (standard/projective mode only). A negative curvature leaves the model without a minimiser; <code>concave_guard</code> then seeds at <span class="arithmatex">\(\min(\alpha_{\max}, 2|s|/|q|)\)</span>, the step at which the quadratic term overtakes the linear one, and <code>concave_guard=False</code> restores the full bracket step <span class="arithmatex">\(\alpha_{\max}\)</span>. The guard matters when <span class="arithmatex">\(\alpha_{\max}\)</span> is not itself a sensible scale, e.g. for a search direction whose norm is not fixed.</li>
+<li><code>Constant()</code> — no search: always takes the far end of the bracket, <span class="arithmatex">\(\alpha = \alpha_{\max}\)</span>. Meant for <code>least_squares_args={"method": "lm"}</code>, where that is the trust-region step LM accepted (times <code>max_step_size</code>, by default 1). It still evaluates the squared geodesic distance once there — the distance, because LM accepts on it — so that <code>optimize</code>'s progress test can discard a step LM failed to accept within <code>lm_maxiter</code> trials and fall back to Gram–Schmidt. On an LM run it takes the steps of <code>Armijo(radius_factor=None)</code> until that would backtrack, which on the CNOT and QFT3 problems above it never did. With <code>"svd"</code> it is a fixed-length step (normalised) or the full Gauss–Newton step (<code>normalized=False</code>), with no safeguard on the decrease.</li>
 <li>
-<p><code>ApproximateQuadraticArmijo(c1=1e-4, beta=0.5, t_min=1e-8)</code> — the same algorithm, but with the <em>exact</em> curvature. <code>QuadraticArmijo</code> builds <span class="arithmatex">\(\psi''(0)\)</span> using <span class="arithmatex">\(\lVert\Omega\rVert_F^2\)</span> for the intrinsic term <span class="arithmatex">\(\langle\Omega,\mathcal{K}_A\Omega\rangle_F\)</span>, which is only valid when the achieved tangent <span class="arithmatex">\(\Omega\)</span> is parallel to the geodesic tangent <span class="arithmatex">\(A\)</span> — i.e. only when the least-squares solve for the search direction leaves no residual. This variant evaluates the form properly, so the residual couples into the curvature through the Riemannian Hessian as it should. Since <span class="arithmatex">\(\mathcal{K}_A\preceq I\)</span> it always seeds a <strong>longer</strong> step. Costs one extra <code>eigh</code> on a group or the state sphere, and one small operator exponential on <code>Stiefel</code> (standard mode only; on <code>Stiefel</code> it also needs <code>projective=False</code>, see below).</p>
+<p><code>ApproximateQuadraticArmijo(c1=1e-4, beta=0.5, t_min=1e-8, concave_guard=True, radius_factor=100.0)</code> — the same algorithm, but with the <em>exact</em> curvature. <code>QuadraticArmijo</code> builds <span class="arithmatex">\(\psi''(0)\)</span> using <span class="arithmatex">\(\lVert\Omega\rVert_F^2\)</span> for the intrinsic term <span class="arithmatex">\(\langle\Omega,\mathcal{K}_A\Omega\rangle_F\)</span>, which is only valid when the achieved tangent <span class="arithmatex">\(\Omega\)</span> is parallel to the geodesic tangent <span class="arithmatex">\(A\)</span> — i.e. only when the least-squares solve for the search direction leaves no residual. This variant evaluates the form properly, so the residual couples into the curvature through the Riemannian Hessian as it should. Since <span class="arithmatex">\(\mathcal{K}_A\preceq I\)</span> it always seeds a <strong>longer</strong> step. Costs one extra <code>eigh</code> on a group or the state sphere, and one small operator exponential on <code>Stiefel</code> (standard mode only; on <code>Stiefel</code> it also needs <code>projective=False</code>, see below).</p>
 <p>Whether it changes anything is structural: the solve has <code>piecewise_steps × K_proj</code> unknowns against <code>K_basis</code> equations, so once there are enough pulse segments it is underdetermined, fits the geodesic tangent exactly, and the two curvatures coincide — the correction only bites for short pulses or thin control sets. <code>GeometricContext.xi_rel</code> reports the residual as the (scale-invariant) sine of the angle between <span class="arithmatex">\(\Omega\)</span> and <span class="arithmatex">\(A\)</span>, and tracks <code>ls_diagnostics["residual_rel"]</code> closely; it is <code>0</code> exactly when the two curvatures agree.</p>
 </li>
 </ul>
+<p><strong>The pulse-relative cap.</strong> The three Armijo searches first cut the bracket to <span class="arithmatex">\([0, \min(\alpha_{\max}, r/\lVert\text{coeffs}\rVert)]\)</span> with $r = $ <code>radius_factor</code> <span class="arithmatex">\(\cdot\,\lVert\phi\rVert\)</span>, the norm of the current pulse's solvable columns (the whole pulse under <code>param_transform</code>; $r = $ <code>radius_factor</code> for a zero pulse). No step moves the pulse by more than <code>radius_factor</code> times its own size. The cap is recomputed every step and never adapted; <code>radius_factor=None</code> removes it. It is there for the raw Gauss–Newton step (<code>least_squares_args={"normalized": False}</code>). Near a zero pulse the solve is ill-conditioned (<span class="arithmatex">\(\kappa \approx 10^5\)</span> at <code>init_spread=0.01</code>) and that step can be <span class="arithmatex">\(10^4\)</span> long, with a model already wrong at a thousandth of it. Halving it a few times still lands the controls hundreds of radians out, where the run crawls. On a 2-qubit Haar target (x, y on qubit 1, Heisenberg coupling, 75 segments) from <code>init_spread=0.01</code>, the raw step converged on 1 of 5 seeds uncapped and 5 of 5 capped (median 5 steps); on a 3-qubit QFT (12 segments) 0 of 5 against 5 of 5 (median 9). The normalised bracket's far end is a step of length <code>max_step_size/(sqrt(N_g)·delta_t)</code>, which the cap only undercuts for a pulse smaller than a hundredth of that, so the default (normalised) runs are unchanged.</p>
+<p>Whether the cap was active is in the search's state as <code>radius_hit</code>: <code>True</code> when the cap was below <span class="arithmatex">\(\alpha_{\max}\)</span>, so it shortened the bracket, whether or not the search then backtracked from it. The <code>"lm"</code> counterpart is <code>ls_diagnostics["lm_hit"]</code>, a step damped onto the trust-region boundary. To log both per step:</p>
+<div class="highlight"><pre><span></span><code><span class="kn">from</span><span class="w"> </span><span class="nn">geope.utils.history</span><span class="w"> </span><span class="kn">import</span> <span class="n">_default_logging_fn</span>
+
+<span class="n">history</span> <span class="o">=</span> <span class="n">geope</span><span class="o">.</span><span class="n">History</span><span class="p">(</span><span class="n">logging_fn</span><span class="o">=</span><span class="k">lambda</span> <span class="n">g</span><span class="p">:</span> <span class="p">{</span>
+    <span class="o">**</span><span class="n">_default_logging_fn</span><span class="p">(</span><span class="n">g</span><span class="p">),</span>
+    <span class="s2">"radius_hit"</span><span class="p">:</span> <span class="nb">bool</span><span class="p">((</span><span class="n">g</span><span class="o">.</span><span class="n">line_search_state</span> <span class="ow">or</span> <span class="p">{})</span><span class="o">.</span><span class="n">get</span><span class="p">(</span><span class="s2">"radius_hit"</span><span class="p">,</span> <span class="kc">False</span><span class="p">)),</span>
+    <span class="s2">"lm_hit"</span><span class="p">:</span> <span class="n">g</span><span class="o">.</span><span class="n">ls_diagnostics</span><span class="o">.</span><span class="n">get</span><span class="p">(</span><span class="s2">"lm_hit"</span><span class="p">,</span> <span class="kc">False</span><span class="p">),</span>
+<span class="p">})</span>
+</code></pre></div>
+<p>(<code>line_search_state</code> is <code>None</code> at the step-0 row, recorded at construction.)</p>
 <p>The three differ in what they evaluate per step, not just in flops: <code>GoldenSection</code> evaluates the cheap infidelity many times; <code>Armijo</code> evaluates the <code>logm</code>-bearing geodesic distance a few times; <code>QuadraticArmijo</code> adds one <code>logm</code> plus one directional HVP to seed its step. Note that a wider <code>max_step_size</code> is what makes the quadratic seed worth its cost — at the default the model minimiser usually falls outside <span class="arithmatex">\([0, \alpha_{\max}]\)</span> and is clipped to <span class="arithmatex">\(\alpha_{\max}\)</span>, which is exactly where <code>Armijo</code> starts anyway.</p>
-<p>The line-search object and <code>max_step_size</code> bake into JIT-compiled functions that <code>optimize</code> builds on first use and reuses across calls; the frozen-dataclass value equality means two equal line searches (e.g. the per-call default <code>GoldenSection()</code>) reuse the compiled functions, while changing the object or <code>max_step_size</code> triggers a one-off recompile. <code>precision</code> and <code>gram_schmidt_step_size</code> are host-side only — changing them never recompiles.</p>
+<p>The line-search object, <code>max_step_size</code> and <code>least_squares_args</code> bake into JIT-compiled functions that <code>optimize</code> builds on first use and reuses across calls; the frozen-dataclass value equality means two equal line searches (e.g. the per-call default <code>Armijo()</code>) reuse the compiled functions, while changing the object, <code>max_step_size</code> or <code>least_squares_args</code> triggers a one-off recompile. <code>least_squares_args</code> is compared by value, against a frozen copy, so mutating the dict you passed and passing it again recompiles rather than reusing a stale step. <code>precision</code> and <code>gram_schmidt_step_size</code> are host-side only — changing them never recompiles.</p>
 <p>Live state and logging:</p>
 <ul>
 <li>The current parameters and fidelity live on <code>params</code> (<code>params.parameters</code>, <code>params.fidelity</code>); <code>Geope</code> updates them in place each step, and <code>optimize(max_steps=...)</code> returns the <code>Parameters</code> instance itself — so the user has a single handle for both inputs and the final result.</li>
@@ -2799,11 +2861,32 @@ gone; each has a home on the manifold:</p>
 </tr>
 <tr>
 <td><code>cond</code></td>
-<td>condition number over the singular values retained above the <code>rcond</code> cutoff</td>
+<td>condition number over the singular values retained above the cutoff (<code>svd_cutoff</code>, or the <code>lstsq</code> default)</td>
+</tr>
+<tr>
+<td><code>damping</code></td>
+<td><code>"lm"</code> only: the Levenberg–Marquardt <span class="arithmatex">\(\lambda\)</span> that produced the solution; <code>0.0</code> for an undamped step</td>
+</tr>
+<tr>
+<td><code>lm_iter</code></td>
+<td><code>"lm"</code> only: the number of trial steps evaluated this step</td>
+</tr>
+<tr>
+<td><code>lm_rho</code></td>
+<td><code>"lm"</code> only: the gain ratio of the returned trial</td>
+</tr>
+<tr>
+<td><code>lm_radius</code></td>
+<td><code>"lm"</code> only: the trust-region radius handed to the next step</td>
+</tr>
+<tr>
+<td><code>lm_hit</code></td>
+<td><code>"lm"</code> only: whether the returned step lies on the trust-region boundary, i.e. was damped onto it (<span class="arithmatex">\(\lambda &gt; 0\)</span>); <code>False</code> when the undamped step fitted inside the radius</td>
 </tr>
 </tbody>
 </table>
-<p>Before the first solve of a run these hold <code>nan</code> / <code>-1</code> sentinels. A high <code>residual_rel</code> with full <code>rank</code> means the geodesic direction genuinely leaves the controllable subspace; a rank drop or a large <code>cond</code> instead means the solve itself is degenerate. Because <code>coeffs</code> is renormalised to fixed norm after the solve, these rate the <em>direction</em> fit, not the error of the step taken.</p>
+<p>The five <code>"lm"</code> keys are absent under <code>method="svd"</code>. <code>ls_diagnostics</code> is keyed for the configured method — at construction the default <code>"svd"</code>, and re-keyed by every <code>optimize()</code> (shared keys keep their values, new ones start as sentinels) — so a <code>logging_fn</code> that records the LM keys should read them with <code>.get</code>, or the step-0 row will raise.</p>
+<p>Before the first solve of a run these hold <code>nan</code> / <code>-1</code> / <code>False</code> sentinels. A high <code>residual_rel</code> with full <code>rank</code> means the geodesic direction genuinely leaves the controllable subspace; a rank drop or a large <code>cond</code> instead means the solve itself is degenerate. They describe the least-squares fit at the full solution, so under the default <code>normalized=True</code> (where the line search may take any fraction of it) they rate the <em>direction</em> fit, not the error of the step taken.</p>
 <p>These are <strong>not</strong> logged by default. To record them, pass a <code>logging_fn</code> (see <code>History</code> below) or read them from a callback.
 - <code>history</code> — an optional <code>History</code> logger (<code>None</code> unless one was passed). When supplied, the full run trajectory and <code>best_*</code> helpers are available on it (see below).</p>
 </li>
@@ -2981,13 +3064,20 @@ a pair that fails the test is skipped either way, so <code>wolfe=False</code> is
     3. Compute the Jacobian projections:
        ω[g, k] = project(i · ∂U/∂φ_{g,k})
 
-    4. Solve the constrained least-squares problem:
-       sol = argmin ||ω^T · sol - γ||
-       (optionally through a constraint+pulse expander E)
-       → residual / rank / condition number recorded in geope.ls_diagnostics
+    4. Solve the constrained least-squares problem (least_squares):
+       sol = argmin ||ω^T · sol - γ||                       # method="svd"
+       sol = argmin ||ω^T · sol - γ||  s.t. ||sol|| ≤ Δ      # method="lm"
+       (optionally through a constraint+pulse expander E; "lm" retries
+        with a shrunk radius Δ until the gain ratio of the full step
+        φ - sol exceeds 1e-4, and hands its next Δ to the next step)
+       → residual / rank / condition number / λ / ρ / Δ recorded in
+         geope.ls_diagnostics
 
-    5. Normalise and line-search:
-       coeffs    = -sol · sqrt(N_g) / ||sol||
+    5. Line-search:
+       coeffs    = -sol                           # at its least-squares scale
+       α_max     = max_step_size / (sqrt(N_g) · ||sol|| · Δt)
+                                                  if "svd" and normalized
+                 = max_step_size                  otherwise (α = 1: full step)
        step_size = argmin infid(φ + α · coeffs)     # over α ∈ [0, α_max]
        φ_new     = φ + step_size · coeffs
 
@@ -2999,8 +3089,8 @@ a pair that fails the test is skipped either way, so <code>wolfe=False</code> is
 <h3 id="key-functions">Key functions<a class="headerlink" href="#key-functions" title="Permanent link">¤</a></h3>
 <ul>
 <li><strong><code>ctx.gammas</code> / <code>ctx.omegas</code></strong> — the least-squares operands, and the per-iteration core: one propagator, one Jacobian and one logarithm produce both. <strong>Tangent vectors are mapped into the manifold's own representation before being resolved into coefficients</strong> (on a group, left-trivialised by <span class="arithmatex">\(U^\dagger\)</span>), and this is load-bearing: the Pauli basis is Hermitian, so the projection keeps only the traceless-Hermitian part of what it is handed, while the raw geodesic tangent and Jacobian columns are <span class="arithmatex">\(U\cdot(\text{skew-Hermitian})\)</span> and mostly fall outside it. Left-trivialising first makes the projection lossless and the least squares an honest <span class="arithmatex">\(\langle\cdot,\cdot\rangle_F\)</span>-orthogonal projection of the geodesic tangent onto <span class="arithmatex">\(\mathrm{Im}(\mathrm{D}\Phi)\)</span> — which is what the second-order line searches assume. Left translation is itself an isometry; it is the projection <em>after</em> it that would be lossy, so the two cannot be commuted. Both operands go through the same coefficient map, so the residual compares like with like.</li>
-<li><strong><code>linear_comb_projected_coeffs_multigate(ω, γ, E, *, return_diagnostics=False)</code></strong> — least-squares solve, optionally through a constraint expander <span class="arithmatex">\(E\)</span>. With <code>return_diagnostics=True</code> it returns <code>(sol, diagnostics)</code>, the second a dict of <code>residual</code> / <code>residual_rel</code> / <code>rank</code> / <code>cond</code> scalars; these come free from the same <code>lstsq</code> call and are what <code>Geope</code> surfaces as <code>ls_diagnostics</code>.</li>
-<li><strong><code>Geope.update_step(free_params, ls_state)</code></strong> — the whole step, in one jitted function: open the context, solve, renormalise the direction, attach it, line-search. It returns the accepted step alongside the line search's objective at <span class="arithmatex">\(t=0\)</span> and at the accepted step, which is what the loop tests for progress (see below).</li>
+<li><strong><code>least_squares(ctx, E, ls_state=None, *, method="svd", svd_cutoff=None, lm_maxiter=10, lm_radius_init=100.0)</code></strong> — the least-squares solve off a step's context, optionally through a constraint expander <span class="arithmatex">\(E\)</span>, returning <code>(sol, diagnostics, ls_state)</code>: the solution in the solvable columns, at its least-squares scale (unnegated; scatter it with <code>manifold.tangent.embed</code>); a dict of <code>residual</code> / <code>residual_rel</code> / <code>rank</code> / <code>cond</code> scalars, plus <code>damping</code> / <code>lm_iter</code> / <code>lm_rho</code> / <code>lm_radius</code> for <code>"lm"</code>, which is what <code>Geope</code> surfaces as <code>ls_diagnostics</code>; and a copy of the threaded state, in which <code>"lm"</code> updates its trust-region radius <code>"lm_radius"</code> and <code>"svd"</code> changes nothing. The state is per-step, not configuration, so it is not a <code>least_squares_args</code> key. It takes the <strong>same context the line search reads next</strong>, and that is free: it reads only the direction-free tier 0 (<code>omegas</code>, <code>gammas</code>, and for <code>"lm"</code> <code>F0</code>), whose memo the line search then reuses, so the <code>"svd"</code> step still costs one propagator, one Jacobian and one logarithm. It never sets the direction (a context takes one, and the update step sets it), and the <code>"lm"</code> loop reads the context only through values taken before the loop, so no tracer of the loop body is memoised on it.</li>
+<li><strong><code>Geope.update_step(free_params, delta_t, ls_state)</code></strong> — the whole step, in one jitted function: open the context, solve, attach the negated direction, line-search on the (normalised) bracket. It returns the accepted step alongside the line search's objective at <span class="arithmatex">\(\alpha=0\)</span> and at the accepted step, which is what the loop tests for progress (see below).</li>
 </ul>
 <h2 id="callbacks">Callbacks<a class="headerlink" href="#callbacks" title="Permanent link">¤</a></h2>
 <p><code>Geope.optimize</code>, <code>Grape.optimize</code> and every <code>Gecko</code> post-processing method (<code>optimize</code>, <code>smooth</code>, <code>smooth_frequency</code>, <code>filter_frequency</code>, <code>speed</code>, <code>length</code>, <code>robust</code>, <code>bound</code>) accept a <code>callbacks</code> argument — a single callable, or a list/tuple of callables — invoked at the <strong>end of every step</strong> (after the state update and, for <code>Geope</code>, after pulse-template enforcement). Use them to log, plot, checkpoint, implement custom early-stopping, or drive dynamic behaviour.</p>
@@ -3105,6 +3195,7 @@ a pair that fails the test is skipped either way, so <code>wolfe=False</code> is
 <li><code>Gecko</code>'s null-space methods (<code>speed</code>, <code>length</code>, <code>robust</code>) must use <code>parameter_indices</code>, not <code>parameter_labels</code>, when <code>param_transform</code> is set — labels no longer correspond to optimised parameters. <code>Gecko</code> raises <code>ValueError</code> otherwise. (<code>Gecko</code> supports experimental parameters in every construction mode: when reusing a <code>Geope</code> the engine is already wrapped; when built from <code>params</code> it re-wraps a fresh engine.)</li>
 <li><code>Gecko.bound</code> likewise takes integer-indexed bounds under <code>param_transform</code> — <code>{index: (lo, hi)}</code>, the same convention as <code>pulse_constraints</code> — since interaction labels have no meaning in experimental space.</li>
 <li>Internally <code>param_transform</code> mode uses <code>float64</code>; basis-coefficient mode uses <code>complex128</code>. Tolerances and bounds you supply should match.</li>
+<li>Every <code>Gecko</code> cost acts on <span class="arithmatex">\(\phi\)</span> — the experimental knobs — not on the induced coefficients <span class="arithmatex">\(\tau(\phi)\)</span>. Smoothing therefore produces a smooth <em>knob</em> trajectory, which is what hardware plays, but not necessarily a smooth field.</li>
 <li><code>Gecko</code> subdivision (<code>piecewise_steps_multiplier=m</code>) replicates each segment's parameters <strong>unchanged</strong> and divides <code>params.delta_t</code> by <code>m</code>, which is exact for <em>any</em> transform: <span class="arithmatex">\(\exp(\Delta t\,A) = \exp((\Delta t/m)A)^m\)</span>. <code>params.total_time</code> is invariant under subdivision.</li>
 </ul>
 <h3 id="an-optimisable-duration">An optimisable duration<a class="headerlink" href="#an-optimisable-duration" title="Permanent link">¤</a></h3>
@@ -3313,7 +3404,7 @@ for <span class="arithmatex">\(m = 2\)</span> and 6 ms for <span class="arithmat
 <li><code>Gecko(g.params)</code> — post-process a <code>Geope</code> result straight after <code>g.optimize(...)</code>. Because the optimisation functions are cached on <code>params</code>, this reuses <code>Geope</code>'s already-compiled functions rather than recompiling.</li>
 </ul>
 <p><strong>The solution does not have to come from <code>Geope</code>.</strong> <code>Gecko</code> operates on the current <code>params.parameters</code> — that array can be a <code>Geope</code> result, but it can equally be a solution found by any other method (a different optimiser, an analytic/hand-crafted pulse, an imported result, …). Just put the parameters into a <code>Parameters</code> object describing the same system (<code>basis</code>, <code>projected_basis</code>/<code>drift_basis</code>, <code>target</code>, <code>piecewise_steps</code>, and any <code>param_transform</code>) and call <code>Gecko(p)</code>; it refines the imported solution while preserving its fidelity. (When <code>params</code> has never been evaluated, <code>Gecko</code> computes the baseline fidelity itself on construction.)</p>
-<p>When you pass a <code>Geope</code>'s <code>params</code>, the <code>Parameters</code> object is shared with that <code>Geope</code>, so a pass with <code>piecewise_steps_multiplier &gt; 1</code> advances the shared state forward (<code>params.parameters</code> and <code>params.piecewise_steps</code> move to the new count together).</p>
+<p>When you pass a <code>Geope</code>'s <code>params</code>, the <code>Parameters</code> object is shared with that <code>Geope</code>, so a pass with <code>piecewise_steps_multiplier &gt; 1</code> advances the shared state forward (<code>params.parameters</code>, <code>params.piecewise_steps</code> and <code>params.delta_t</code> move together).</p>
 <h3 id="available-objectives">Available objectives<a class="headerlink" href="#available-objectives" title="Permanent link">¤</a></h3>
 <p>Each cost is an <strong>objective</strong> object in <code>geope.objectives</code> (also exported at the top level). The <code>Gecko</code> methods are shorthands that run one of them on its own.</p>
 <p>The objectives whose attributes are physical carry <a href="#physical-units">units</a> of their own, so a spec built by hand for <code>Gecko.optimize</code> takes quantities just as the shorthand does — <code>Robustness(parameter_labels=["XI"], delta=0.5 * MHz)</code>, <code>BoundViolation({"x": (-20 * MHz, 20 * MHz)})</code>. Conversion happens when the objective is built against the <code>Parameters</code>, so a bare value stays internal and nothing else in the spec (weights, <code>num_samples</code>, <code>filter_fn</code>) is dimensioned.</p>
@@ -3384,6 +3475,7 @@ for <span class="arithmatex">\(m = 2\)</span> and 6 ms for <span class="arithmat
 </tbody>
 </table>
 <p>Each call returns <code>(success, iters)</code>. Pass <code>piecewise_steps_multiplier &gt; 1</code> to subdivide existing segments before the pass (each segment is replicated and <code>delta_t</code> divided, which is exact), giving more null-space degrees of freedom. The rate arguments (<code>smoothing_rate</code>, <code>optimization_rate</code>, <code>bounding_rate</code>, <code>rate</code>) are all the same thing: the length of each step in parameter space.</p>
+<p>Subdivision splits each segment into <span class="arithmatex">\(m\)</span> <strong>identical copies</strong> and divides <code>params.delta_t</code> by <span class="arithmatex">\(m\)</span>. That leaves the unitary exactly unchanged — <span class="arithmatex">\(\exp(-i\,\Delta t A) = [\exp(-i\,(\Delta t/m) A)]^m\)</span> — and keeps <code>params.total_time</code> invariant. It deliberately does <em>not</em> divide the parameters: that is only equivalent when the generator is linear in them, which fails for any nonlinear <code>param_transform</code>, where <span class="arithmatex">\(\tau(\phi/m) \ne \tau(\phi)/m\)</span> and the fidelity <code>Gecko</code> is meant to preserve is silently destroyed. The line-search bracket and the Gram–Schmidt step are both per unit of <code>total_time</code>, so a later <code>geope.optimize()</code> on the subdivided pulse takes the same steps.</p>
 <h3 id="combining-objectives">Combining objectives<a class="headerlink" href="#combining-objectives" title="Permanent link">¤</a></h3>
 <p>Objectives combine linearly with <code>*</code>, <code>+</code> and <code>-</code>, and <code>Gecko.optimize</code> minimises the raw weighted sum <span class="arithmatex">\(C(\phi) = \sum_i w_i c_i(\phi)\)</span>:</p>
 <div class="highlight"><pre><span></span><code><span class="kn">from</span><span class="w"> </span><span class="nn">geope</span><span class="w"> </span><span class="kn">import</span> <span class="n">Smoothness</span><span class="p">,</span> <span class="n">PeakAmplitude</span><span class="p">,</span> <span class="n">Robustness</span>

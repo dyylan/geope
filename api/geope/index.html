@@ -841,6 +841,15 @@
   
 </li>
       
+        <li class="md-nav__item">
+  <a href="#geope.geope.least_squares" class="md-nav__link">
+    <span class="md-ellipsis">
+      <code class="doc-symbol doc-symbol-toc doc-symbol-function"></code>&nbsp;least_squares
+    </span>
+  </a>
+  
+</li>
+      
     </ul>
   
 </nav>
@@ -1145,6 +1154,15 @@
   
 </li>
       
+        <li class="md-nav__item">
+  <a href="#geope.geope.least_squares" class="md-nav__link">
+    <span class="md-ellipsis">
+      <code class="doc-symbol doc-symbol-toc doc-symbol-function"></code>&nbsp;least_squares
+    </span>
+  </a>
+  
+</li>
+      
     </ul>
   
 </nav>
@@ -1334,6 +1352,18 @@ per run); <code>None</code> until :meth:<code>optimize</code> is first called.</
             </td>
           </tr>
           <tr class="doc-section-item">
+            <td><code><span title="geope.geope.Geope.least_squares_args">least_squares_args</span></code></td>
+            <td>
+            </td>
+            <td>
+              <div class="doc-md-description">
+                <p>The resolved :func:<code>least_squares</code> configuration
+from the most recent :meth:<code>optimize</code> call (its defaults before
+then).</p>
+              </div>
+            </td>
+          </tr>
+          <tr class="doc-section-item">
             <td><code><span title="geope.geope.Geope.ls_diagnostics">ls_diagnostics</span></code></td>
             <td>
             </td>
@@ -1341,9 +1371,10 @@ per run); <code>None</code> until :meth:<code>optimize</code> is first called.</
               <div class="doc-md-description">
                 <p>Diagnostics of the <em>most recent</em> geodesic least-squares
 solve, as a dict of host-side scalars with keys <code>residual</code>,
-<code>residual_rel</code>, <code>rank</code> and <code>cond</code> (see
-:func:<code>linear_comb_projected_coeffs_multigate</code>). Seeded with
-<code>nan</code> / <code>-1</code>
+<code>residual_rel</code>, <code>rank</code> and <code>cond</code>, plus <code>damping</code>,
+<code>lm_iter</code>, <code>lm_rho</code>, <code>lm_radius</code> and <code>lm_hit</code> for
+<code>method="lm"</code> only (see :func:<code>least_squares</code>); :meth:<code>optimize</code>
+re-keys it for its method. Seeded with <code>nan</code> / <code>-1</code> / <code>False</code>
 sentinels before the first solve of a run. Not logged by default —
 pass a <code>logging_fn</code> to <code>History</code> (or read it from a callback) to
 record it.</p>
@@ -1704,7 +1735,7 @@ step 0 into <code>history</code> when one is attached.</p>
 
 
 <h5 id="geope.geope.Geope.optimize" class="doc doc-heading">
-<code class="doc-symbol doc-symbol-heading doc-symbol-method"></code>            <code class="highlight language-python"><span class="n">optimize</span><span class="p">(</span><span class="n">max_steps</span><span class="o">=</span><span class="mi">1000</span><span class="p">,</span> <span class="n">line_search</span><span class="o">=</span><span class="kc">None</span><span class="p">,</span> <span class="n">precision</span><span class="o">=</span><span class="mf">0.9999999</span><span class="p">,</span> <span class="n">max_step_size</span><span class="o">=</span><span class="mf">0.9</span><span class="p">,</span> <span class="n">gram_schmidt_step_size</span><span class="o">=</span><span class="mf">1.3</span><span class="p">,</span> <span class="n">callbacks</span><span class="o">=</span><span class="kc">None</span><span class="p">)</span></code>
+<code class="doc-symbol doc-symbol-heading doc-symbol-method"></code>            <code class="highlight language-python"><span class="n">optimize</span><span class="p">(</span><span class="n">max_steps</span><span class="o">=</span><span class="mi">1000</span><span class="p">,</span> <span class="n">line_search</span><span class="o">=</span><span class="kc">None</span><span class="p">,</span> <span class="n">precision</span><span class="o">=</span><span class="mf">0.9999999</span><span class="p">,</span> <span class="n">max_step_size</span><span class="o">=</span><span class="mf">1.0</span><span class="p">,</span> <span class="n">gram_schmidt_step_size</span><span class="o">=</span><span class="mf">1.3</span><span class="p">,</span> <span class="n">callbacks</span><span class="o">=</span><span class="kc">None</span><span class="p">,</span> <span class="n">least_squares_args</span><span class="o">=</span><span class="kc">None</span><span class="p">)</span></code>
 
 <a href="#geope.geope.Geope.optimize" class="headerlink" title="Permanent link">¤</a></h5>
 
@@ -1754,7 +1785,7 @@ step 0 into <code>history</code> when one is attached.</p>
               <div class="doc-md-description">
                 <p>The :class:<code>~geope.line_searches.LineSearch</code> object
 tuning the geodesic step size each step (e.g. <code>Armijo()</code>).
-Defaults to :class:<code>~geope.line_searches.GoldenSection</code>.</p>
+Defaults to :class:<code>~geope.line_searches.Armijo</code>.</p>
               </div>
             </td>
             <td>
@@ -1787,12 +1818,19 @@ Host-side only (loop control) — zero compile impact.</p>
             </td>
             <td>
               <div class="doc-md-description">
-                <p>Maximum line-search step. Defaults to 0.9. Baked into
-the jitted update, so changing it triggers a one-off recompile.</p>
+                <p>Maximum line-search step. For the normalised
+<code>"svd"</code> solve (the default), the longest step has length
+<code>max_step_size / (sqrt(G) * delta_t)</code> in parameter space, i.e.
+it is per unit of total duration, whatever the scale of the
+least-squares solution. With <code>"normalized": False</code>, and always
+for <code>"lm"</code>, the bracket is <code>max_step_size</code> itself, where
+<code>1</code> is the full Gauss-Newton step (for <code>"lm"</code>, the accepted
+trust-region step). Defaults to 1.0. Baked into the jitted
+update, so changing it triggers a one-off recompile.</p>
               </div>
             </td>
             <td>
-                  <code>0.9</code>
+                  <code>1.0</code>
             </td>
           </tr>
           <tr class="doc-section-item">
@@ -1804,9 +1842,10 @@ the jitted update, so changing it triggers a one-off recompile.</p>
             </td>
             <td>
               <div class="doc-md-description">
-                <p>Step size for the Gram-Schmidt fallback.
-Defaults to 1.3. Host-side only — zero compile impact. A falsy
-value disables the fallback.</p>
+                <p>Step size for the Gram-Schmidt fallback, per
+unit of total duration like <code>max_step_size</code>. Defaults to 1.3.
+Host-side only — zero compile impact. A falsy value disables the
+fallback.</p>
               </div>
             </td>
             <td>
@@ -1830,6 +1869,33 @@ each step; the loop stops early if any returns a falsy value
 the 1-based index of the step just completed, <code>history</code> is
 <code>geope.history</code> (may be <code>None</code>), and <code>geope</code> is this
 optimiser.</p>
+              </div>
+            </td>
+            <td>
+                  <code>None</code>
+            </td>
+          </tr>
+          <tr class="doc-section-item">
+            <td>
+                <code>least_squares_args</code>
+            </td>
+            <td>
+                  <code><span title="dict">dict</span> | None</code>
+            </td>
+            <td>
+              <div class="doc-md-description">
+                <p>Keyword arguments of :func:<code>least_squares</code>,
+which solves for the search direction each step: <code>method</code>
+(<code>"svd"</code>, the default, or <code>"lm"</code>), <code>svd_cutoff</code>,
+<code>lm_maxiter</code> and <code>lm_radius_init</code>, plus <code>normalized</code>
+(default <code>True</code>), which picks the <code>"svd"</code> bracket described
+under <code>max_step_size</code> and is ignored by <code>"lm"</code>. <code>None</code>
+(default) uses the defaults. Baked into the jitted update, so
+changing it triggers a one-off recompile. <code>step_size</code> is in
+units of the least-squares solution either way. The <code>"lm"</code>
+trust-region radius is carried across steps in
+:attr:<code>line_search_state</code> (<code>"lm_radius"</code>) and restarts with it
+on every call.</p>
               </div>
             </td>
             <td>
@@ -2112,16 +2178,22 @@ coefficients and performs a signed step.</p>
     <div class="doc doc-contents ">
 
         <p>Build the JIT-compiled geodesic update step.</p>
-<p>One jitted function per line-search configuration, and one
-<code>geope.geometry.GeometricContext</code> per call of it. The step is: open the
-context, solve the least-squares problem for the linear combination of
-omegas that best matches the geodesic direction, renormalise it, attach
-it to the context, and line-search along it.</p>
+<p>One jitted function per line-search and least-squares configuration, and
+one <code>geope.geometry.GeometricContext</code> per call of it. The step is: open
+the context, solve the least-squares problem for the linear combination
+of omegas that best matches the geodesic direction (:func:<code>least_squares</code>),
+attach its negation to the context, and line-search along it. The
+direction keeps its least-squares scale; <code>normalized</code> acts on the
+bracket instead, and only for <code>"svd"</code>. The <code>"lm"</code> trust-region
+radius is threaded through <code>ls_state</code> under <code>"lm_radius"</code>: the
+solve takes the state and returns it updated, and the line search's own
+state is laid over it, since a search rebuilds only its own keys.</p>
 <p>The context is built <em>inside</em> this function and never leaves it — it is a
-trace-time object, not a pytree. Everything the line search needs (the
-ray, the slope, the curvature) it reads off that one context, so the base
-point's propagator, Jacobian and matrix logarithm are each evaluated
-once per step however geometry-hungry the line search is.</p>
+trace-time object, not a pytree. The solve and the line search read the
+same context, so the base point's propagator, Jacobian and matrix
+logarithm are each evaluated once per step however geometry-hungry the
+line search is. (<code>method="lm"</code> adds its own trial evaluations, one
+propagator and one logarithm each, at points off the ray.)</p>
 
 
 <p><span class="doc-section-title">Parameters:</span></p>
@@ -2232,7 +2304,7 @@ version. Used by pulse-shape constraints.</p>
             </td>
             <td>
               <div class="doc-md-description">
-                <p>least-squares solve for this step (see</p>
+                <p>least-squares solve for this step (see :func:<code>least_squares</code>).</p>
               </div>
             </td>
           </tr>
@@ -2242,7 +2314,7 @@ version. Used by pulse-shape constraints.</p>
             </td>
             <td>
               <div class="doc-md-description">
-                <p>func:<code>linear_comb_projected_coeffs_multigate</code>). Note <code>coeffs</code> is</p>
+                <p><code>coeffs</code> is the negated least-squares solution at its own scale.</p>
               </div>
             </td>
           </tr>
@@ -2252,7 +2324,7 @@ version. Used by pulse-shape constraints.</p>
             </td>
             <td>
               <div class="doc-md-description">
-                <p>renormalised to fixed norm <span class="arithmatex">\(\sqrt{N_g}\)</span> <em>after</em> the solve, so the</p>
+                <p>For <code>"svd"</code> with <code>normalized=True</code> the bracket is</p>
               </div>
             </td>
           </tr>
@@ -2262,7 +2334,7 @@ version. Used by pulse-shape constraints.</p>
             </td>
             <td>
               <div class="doc-md-description">
-                <p>diagnostics rate the quality of the geodesic <em>direction</em> fit, not</p>
+                <p>$[0, \texttt{max_step_size}/(\sqrt{N_g}\,\lVert\text{sol}\rVert\,</p>
               </div>
             </td>
           </tr>
@@ -2272,7 +2344,57 @@ version. Used by pulse-shape constraints.</p>
             </td>
             <td>
               <div class="doc-md-description">
-                <p>the error of the step actually taken.</p>
+                <p>\Delta t)]$, so its far end is a step of fixed length</p>
+              </div>
+            </td>
+          </tr>
+          <tr class="doc-section-item">
+            <td>
+                  <code><span title="collections.abc.Callable">Callable</span>[..., <span title="tuple">tuple</span>]</code>
+            </td>
+            <td>
+              <div class="doc-md-description">
+                <p><span class="arithmatex">\(\texttt{max\_step\_size}/(\sqrt{N_g}\,\Delta t)\)</span> in parameter space</p>
+              </div>
+            </td>
+          </tr>
+          <tr class="doc-section-item">
+            <td>
+                  <code><span title="collections.abc.Callable">Callable</span>[..., <span title="tuple">tuple</span>]</code>
+            </td>
+            <td>
+              <div class="doc-md-description">
+                <p>(an empty bracket if the solution vanishes); otherwise it is</p>
+              </div>
+            </td>
+          </tr>
+          <tr class="doc-section-item">
+            <td>
+                  <code><span title="collections.abc.Callable">Callable</span>[..., <span title="tuple">tuple</span>]</code>
+            </td>
+            <td>
+              <div class="doc-md-description">
+                <p><span class="arithmatex">\([0, \texttt{max\_step\_size}]\)</span>, where a unit step is the full</p>
+              </div>
+            </td>
+          </tr>
+          <tr class="doc-section-item">
+            <td>
+                  <code><span title="collections.abc.Callable">Callable</span>[..., <span title="tuple">tuple</span>]</code>
+            </td>
+            <td>
+              <div class="doc-md-description">
+                <p>Gauss-Newton step, or for <code>"lm"</code> the accepted trust-region step.</p>
+              </div>
+            </td>
+          </tr>
+          <tr class="doc-section-item">
+            <td>
+                  <code><span title="collections.abc.Callable">Callable</span>[..., <span title="tuple">tuple</span>]</code>
+            </td>
+            <td>
+              <div class="doc-md-description">
+                <p><code>step_size</code> is in units of <code>coeffs</code> either way.</p>
               </div>
             </td>
           </tr>
@@ -2290,9 +2412,467 @@ version. Used by pulse-shape constraints.</p>
 
     </div>
 
-</div><!-- ::: geope.geope.build_pulse_expander
+</div>
 
-::: geope.geope.linear_comb_projected_coeffs_multigate -->
+<div class="doc doc-object doc-function">
+
+
+<h4 id="geope.geope.least_squares" class="doc doc-heading">
+<code class="doc-symbol doc-symbol-heading doc-symbol-function"></code>            <code class="highlight language-python"><span class="n">geope</span><span class="o">.</span><span class="n">geope</span><span class="o">.</span><span class="n">least_squares</span><span class="p">(</span><span class="n">ctx</span><span class="p">,</span> <span class="n">expander</span><span class="p">,</span> <span class="n">ls_state</span><span class="o">=</span><span class="kc">None</span><span class="p">,</span> <span class="o">*</span><span class="p">,</span> <span class="n">method</span><span class="o">=</span><span class="s1">'svd'</span><span class="p">,</span> <span class="n">svd_cutoff</span><span class="o">=</span><span class="kc">None</span><span class="p">,</span> <span class="n">lm_maxiter</span><span class="o">=</span><span class="mi">10</span><span class="p">,</span> <span class="n">lm_radius_init</span><span class="o">=</span><span class="mf">100.0</span><span class="p">)</span></code>
+
+<a href="#geope.geope.least_squares" class="headerlink" title="Permanent link">¤</a></h4>
+
+
+    <div class="doc doc-contents first">
+
+        <p>Solve the geodesic least-squares problem off a step's context.</p>
+<p>Finds the linear combination of the context's omegas that best reproduces
+its gammas, optionally through a constraint expander. Writing
+<span class="arithmatex">\(A=\omega^\intercal E\)</span> (or <span class="arithmatex">\(\omega^\intercal\)</span> when there is no expander) and
+<span class="arithmatex">\(b=\gamma\)</span>, the two methods solve</p>
+<div class="arithmatex">\[x_{\text{svd}} = \arg\min_x \lVert A x - b\rVert_2, \qquad
+  x_{\text{lm}} = \arg\min_{\lVert Dx\rVert_2\le\Delta}
+    \lVert A x - b\rVert_2 .\]</div>
+<p><code>"lm"</code> is the trust-region Levenberg-Marquardt step of Moré (1978), read
+as a Gauss-Newton step on the squared geodesic distance <span class="arithmatex">\(F_0\)</span>. For a radius
+<span class="arithmatex">\(\Delta\)</span> it takes the undamped step if that fits within <span class="arithmatex">\((1+\sigma)\Delta\)</span>,
+and otherwise the damped step <span class="arithmatex">\(x(\lambda)=(A^\dagger A+\lambda D^2)^{-1}
+A^\dagger b\)</span> whose scaled length <span class="arithmatex">\(\lVert Dx\rVert\)</span> matches <span class="arithmatex">\(\Delta\)</span> to
+within <span class="arithmatex">\(\sigma\Delta\)</span>, choosing <span class="arithmatex">\(\lambda\)</span> by Moré's safeguarded Hebden
+iteration. One SVD of <span class="arithmatex">\(AD^{-1}\)</span> serves every <span class="arithmatex">\(\lambda\)</span>, through the filter
+factors <span class="arithmatex">\(\sigma_i/(\sigma_i^2+\lambda)\)</span>, so this costs no propagator. Each
+trial <span class="arithmatex">\(\phi - x\)</span> is then scored by the gain ratio of actual to predicted
+reduction,</p>
+<div class="arithmatex">\[\rho = \frac{1 - F(x)/F_0}
+  {(\lVert Ax\rVert^2 + 2\lambda\lVert Dx\rVert^2)/\lVert b\rVert^2},\]</div>
+<p>both relative, so the constant of <code>Manifold.coefficients</code> cancels between
+the distance and the model. It is accepted when <span class="arithmatex">\(\rho &gt; 10^{-4}\)</span>; the
+radius shrinks by Moré's quadratic-fit factor <span class="arithmatex">\(\mu\in[0.1, 0.5]\)</span> when
+<span class="arithmatex">\(\rho\le\tfrac14\)</span>, grows to <span class="arithmatex">\(2\lVert Dx\rVert\)</span> when <span class="arithmatex">\(\rho\ge\tfrac34\)</span> (or
+the step was undamped), and stays put otherwise. Rejected trials retry at
+the same base point with the shrunk radius, up to <code>lm_maxiter</code> of them.
+They stop early, keeping the radius, once a trial's relative predicted
+reduction is at machine precision: its actual reduction is then rounding,
+so <span class="arithmatex">\(\rho\)</span> is noise, and contracting on it would drive the radius to
+underflow and the damping to overflow over a stalled run (MINPACK's
+<code>info = 6</code> test).</p>
+<p>The scaling <span class="arithmatex">\(D=\mathrm{diag}(d)\)</span> is Moré's (§6), in the solve's own
+coordinates (after the expander): <span class="arithmatex">\(d_i\)</span> tracks the largest norm column <span class="arithmatex">\(i\)</span>
+of <span class="arithmatex">\(A\)</span> has had — the square root of the Gauss-Newton curvature
+<span class="arithmatex">\((A^\dagger A)_{ii}\)</span> along that unknown — and never shrinks, so a stiffer
+unknown gets a shorter axis of the trust region. Like the radius it is
+carried across steps in <code>ls_state</code>. Only the numerical rank of <span class="arithmatex">\(AD^{-1}\)</span>
+is cut — the damping, not a spectral truncation, regularises the solve.</p>
+<p><strong>Context discipline.</strong> <code>ctx</code> is the same object the line search receives
+next, so this function only <em>reads</em> its direction-free tier 0 (<code>omegas</code>,
+<code>gammas</code> and, for <code>"lm"</code>, <code>F0</code>), all of which the line search reuses
+from the memo. It never calls <code>ctx.set_direction</code> (a context takes one
+direction, and the caller sets it), and the <code>"lm"</code> loop touches the
+context only through values read <em>before</em> the loop, because a
+<code>cached_property</code> first read inside <code>lax</code> control flow would memoise a
+tracer of the loop body.</p>
+
+
+<p><span class="doc-section-title">Parameters:</span></p>
+    <table>
+      <thead>
+        <tr>
+          <th>Name</th>
+          <th>Type</th>
+          <th>Description</th>
+          <th>Default</th>
+        </tr>
+      </thead>
+      <tbody>
+          <tr class="doc-section-item">
+            <td>
+                <code>ctx</code>
+            </td>
+            <td>
+                  <code><a class="autorefs autorefs-internal" title="            geope.geometry.context.GeometricContext" href="../geometry/#geope.geometry.context.GeometricContext">GeometricContext</a></code>
+            </td>
+            <td>
+              <div class="doc-md-description">
+                <p>The step's :class:<code>~geope.geometry.GeometricContext</code>, with no
+direction set.</p>
+              </div>
+            </td>
+            <td>
+                <em>required</em>
+            </td>
+          </tr>
+          <tr class="doc-section-item">
+            <td>
+                <code>expander</code>
+            </td>
+            <td>
+                  <code><span title="jax.Array">Array</span> | None</code>
+            </td>
+            <td>
+              <div class="doc-md-description">
+                <p>Optional constraint expansion <code>Array</code>, or <code>None</code>.</p>
+              </div>
+            </td>
+            <td>
+                <em>required</em>
+            </td>
+          </tr>
+          <tr class="doc-section-item">
+            <td>
+                <code>ls_state</code>
+            </td>
+            <td>
+                  <code><span title="dict">dict</span> | None</code>
+            </td>
+            <td>
+              <div class="doc-md-description">
+                <p>The step's threaded state, <code>Geope.line_search_state</code>; <code>None</code>
+for an empty one. The solve reads and writes only its own keys,
+which the previous <code>"lm"</code> step handed on: <code>"lm_radius"</code>, the
+trust-region radius (missing, NaN or non-positive means unset: the
+first step of a run, which starts from <code>lm_radius_init</code>), and
+<code>"lm_scale"</code>, the running
+maximum of the column norms of <span class="arithmatex">\(A\)</span>, one per unknown (missing means
+none yet: the current norms). <code>"svd"</code> keeps no state.</p>
+              </div>
+            </td>
+            <td>
+                  <code>None</code>
+            </td>
+          </tr>
+          <tr class="doc-section-item">
+            <td>
+                <code>method</code>
+            </td>
+            <td>
+                  <code><span title="str">str</span></code>
+            </td>
+            <td>
+              <div class="doc-md-description">
+                <p><code>"svd"</code> (default) for <code>jnp.linalg.lstsq</code>, <code>"lm"</code> for the
+trust-region Levenberg-Marquardt step.</p>
+              </div>
+            </td>
+            <td>
+                  <code>&#39;svd&#39;</code>
+            </td>
+          </tr>
+          <tr class="doc-section-item">
+            <td>
+                <code>svd_cutoff</code>
+            </td>
+            <td>
+                  <code><span title="float">float</span> | None</code>
+            </td>
+            <td>
+              <div class="doc-md-description">
+                <p>Condition-number cap of the <code>"svd"</code> solve: singular
+values below <code>s[0] / svd_cutoff</code> are discarded. <code>None</code> keeps the
+<code>jnp.linalg.lstsq</code> default, <span class="arithmatex">\(\varepsilon\max(M, N)\)</span> relative.
+<code>"lm"</code> always uses that default, for the numerical rank only.</p>
+              </div>
+            </td>
+            <td>
+                  <code>None</code>
+            </td>
+          </tr>
+          <tr class="doc-section-item">
+            <td>
+                <code>lm_maxiter</code>
+            </td>
+            <td>
+                  <code><span title="int">int</span></code>
+            </td>
+            <td>
+              <div class="doc-md-description">
+                <p>Maximum number of trial steps for <code>"lm"</code>, each costing
+one propagator and one logarithm. If none is accepted, the last
+(shortest) one is returned.</p>
+              </div>
+            </td>
+            <td>
+                  <code>10</code>
+            </td>
+          </tr>
+          <tr class="doc-section-item">
+            <td>
+                <code>lm_radius_init</code>
+            </td>
+            <td>
+                  <code><span title="float">float</span></code>
+            </td>
+            <td>
+              <div class="doc-md-description">
+                <p>The first radius of a run for <code>"lm"</code>, relative to
+the scaled size <span class="arithmatex">\(\lVert Dx_0\rVert\)</span> of the pulse it starts from,
+<span class="arithmatex">\(x_0\)</span> being the pulse's solvable columns in the solve's unknowns
+(through the expander, by least squares, when there is one); for
+a zero pulse, the radius itself. MINPACK's <code>factor</code>, and its
+default <code>100</code>. Like MINPACK's, it counts an unknown whose column
+of <span class="arithmatex">\(A\)</span> has never moved at <span class="arithmatex">\(d_i = 1\)</span>. It is deliberately not relative to the undamped
+step, which is longest where <span class="arithmatex">\(A\)</span> is worst conditioned: near a zero
+pulse that step can be <span class="arithmatex">\(10^4\)</span> long and its model wrong at a
+thousandth of it.</p>
+              </div>
+            </td>
+            <td>
+                  <code>100.0</code>
+            </td>
+          </tr>
+      </tbody>
+    </table>
+
+
+    <p><span class="doc-section-title">Returns:</span></p>
+    <table>
+      <thead>
+        <tr>
+          <th>Type</th>
+          <th>Description</th>
+        </tr>
+      </thead>
+      <tbody>
+          <tr class="doc-section-item">
+            <td>
+                  <code><span title="jax.Array">Array</span></code>
+            </td>
+            <td>
+              <div class="doc-md-description">
+                <p>A tuple <code>(sol, diagnostics, ls_state)</code>. <code>sol</code> has shape</p>
+              </div>
+            </td>
+          </tr>
+          <tr class="doc-section-item">
+            <td>
+                  <code><span title="dict">dict</span>[<span title="str">str</span>, <span title="jax.Array">Array</span>]</code>
+            </td>
+            <td>
+              <div class="doc-md-description">
+                <p><code>(piecewise_steps, K_solvable)</code>, in the solvable columns (scatter it</p>
+              </div>
+            </td>
+          </tr>
+          <tr class="doc-section-item">
+            <td>
+                  <code><span title="dict">dict</span></code>
+            </td>
+            <td>
+              <div class="doc-md-description">
+                <p>with <code>manifold.tangent.embed</code>), pointing <em>uphill</em> — the caller</p>
+              </div>
+            </td>
+          </tr>
+          <tr class="doc-section-item">
+            <td>
+                  <code><span title="tuple">tuple</span>[<span title="jax.Array">Array</span>, <span title="dict">dict</span>[<span title="str">str</span>, <span title="jax.Array">Array</span>], <span title="dict">dict</span>]</code>
+            </td>
+            <td>
+              <div class="doc-md-description">
+                <p>negates it — and at its least-squares scale, where a unit step is the</p>
+              </div>
+            </td>
+          </tr>
+          <tr class="doc-section-item">
+            <td>
+                  <code><span title="tuple">tuple</span>[<span title="jax.Array">Array</span>, <span title="dict">dict</span>[<span title="str">str</span>, <span title="jax.Array">Array</span>], <span title="dict">dict</span>]</code>
+            </td>
+            <td>
+              <div class="doc-md-description">
+                <p>full Gauss-Newton (or LM) step. <code>Geope</code> normalises through the</p>
+              </div>
+            </td>
+          </tr>
+          <tr class="doc-section-item">
+            <td>
+                  <code><span title="tuple">tuple</span>[<span title="jax.Array">Array</span>, <span title="dict">dict</span>[<span title="str">str</span>, <span title="jax.Array">Array</span>], <span title="dict">dict</span>]</code>
+            </td>
+            <td>
+              <div class="doc-md-description">
+                <p>line-search bracket rather than by rescaling it. <code>ls_state</code> is a copy</p>
+              </div>
+            </td>
+          </tr>
+          <tr class="doc-section-item">
+            <td>
+                  <code><span title="tuple">tuple</span>[<span title="jax.Array">Array</span>, <span title="dict">dict</span>[<span title="str">str</span>, <span title="jax.Array">Array</span>], <span title="dict">dict</span>]</code>
+            </td>
+            <td>
+              <div class="doc-md-description">
+                <p>of the input state, with <code>"lm_radius"</code> and <code>"lm_scale"</code> updated for</p>
+              </div>
+            </td>
+          </tr>
+          <tr class="doc-section-item">
+            <td>
+                  <code><span title="tuple">tuple</span>[<span title="jax.Array">Array</span>, <span title="dict">dict</span>[<span title="str">str</span>, <span title="jax.Array">Array</span>], <span title="dict">dict</span>]</code>
+            </td>
+            <td>
+              <div class="doc-md-description">
+                <p><code>"lm"</code> and otherwise unchanged. <code>diagnostics</code> holds scalars</p>
+              </div>
+            </td>
+          </tr>
+          <tr class="doc-section-item">
+            <td>
+                  <code><span title="tuple">tuple</span>[<span title="jax.Array">Array</span>, <span title="dict">dict</span>[<span title="str">str</span>, <span title="jax.Array">Array</span>], <span title="dict">dict</span>]</code>
+            </td>
+            <td>
+              <div class="doc-md-description">
+                <ul>
+<li><code>residual</code> — <span class="arithmatex">\(\lVert A x - b\rVert_2\)</span>.</li>
+</ul>
+              </div>
+            </td>
+          </tr>
+          <tr class="doc-section-item">
+            <td>
+                  <code><span title="tuple">tuple</span>[<span title="jax.Array">Array</span>, <span title="dict">dict</span>[<span title="str">str</span>, <span title="jax.Array">Array</span>], <span title="dict">dict</span>]</code>
+            </td>
+            <td>
+              <div class="doc-md-description">
+                <ul>
+<li><code>residual_rel</code> — <span class="arithmatex">\(\lVert A x-b\rVert_2/\lVert b\rVert_2\)</span>, in
+<span class="arithmatex">\([0, 1]\)</span>; <code>0.0</code> when <span class="arithmatex">\(\lVert b\rVert_2\)</span> vanishes. This is the
+headline number: it measures how much of the geodesic direction lies
+outside the controllable subspace, and is comparable across steps and
+across problems.</li>
+</ul>
+              </div>
+            </td>
+          </tr>
+          <tr class="doc-section-item">
+            <td>
+                  <code><span title="tuple">tuple</span>[<span title="jax.Array">Array</span>, <span title="dict">dict</span>[<span title="str">str</span>, <span title="jax.Array">Array</span>], <span title="dict">dict</span>]</code>
+            </td>
+            <td>
+              <div class="doc-md-description">
+                <ul>
+<li><code>rank</code> — the numerical rank of <span class="arithmatex">\(A\)</span> under the cutoff (for <code>"lm"</code>,
+of the scaled <span class="arithmatex">\(AD^{-1}\)</span> it factors).</li>
+</ul>
+              </div>
+            </td>
+          </tr>
+          <tr class="doc-section-item">
+            <td>
+                  <code><span title="tuple">tuple</span>[<span title="jax.Array">Array</span>, <span title="dict">dict</span>[<span title="str">str</span>, <span title="jax.Array">Array</span>], <span title="dict">dict</span>]</code>
+            </td>
+            <td>
+              <div class="doc-md-description">
+                <ul>
+<li><code>cond</code> — <span class="arithmatex">\(\sigma_0/\sigma_{\text{rank}-1}\)</span>, the condition number
+over the singular values retained above the cutoff, i.e. the
+effective conditioning of the solve (for <code>"lm"</code>, of <span class="arithmatex">\(AD^{-1}\)</span>).</li>
+</ul>
+              </div>
+            </td>
+          </tr>
+          <tr class="doc-section-item">
+            <td>
+                  <code><span title="tuple">tuple</span>[<span title="jax.Array">Array</span>, <span title="dict">dict</span>[<span title="str">str</span>, <span title="jax.Array">Array</span>], <span title="dict">dict</span>]</code>
+            </td>
+            <td>
+              <div class="doc-md-description">
+                <p>and, for <code>"lm"</code> only,</p>
+              </div>
+            </td>
+          </tr>
+          <tr class="doc-section-item">
+            <td>
+                  <code><span title="tuple">tuple</span>[<span title="jax.Array">Array</span>, <span title="dict">dict</span>[<span title="str">str</span>, <span title="jax.Array">Array</span>], <span title="dict">dict</span>]</code>
+            </td>
+            <td>
+              <div class="doc-md-description">
+                <ul>
+<li><code>damping</code> — the <span class="arithmatex">\(\lambda\)</span> that produced <span class="arithmatex">\(x\)</span>; <code>0.0</code> for an
+undamped step.</li>
+</ul>
+              </div>
+            </td>
+          </tr>
+          <tr class="doc-section-item">
+            <td>
+                  <code><span title="tuple">tuple</span>[<span title="jax.Array">Array</span>, <span title="dict">dict</span>[<span title="str">str</span>, <span title="jax.Array">Array</span>], <span title="dict">dict</span>]</code>
+            </td>
+            <td>
+              <div class="doc-md-description">
+                <ul>
+<li><code>lm_iter</code> — the number of trial steps evaluated.</li>
+</ul>
+              </div>
+            </td>
+          </tr>
+          <tr class="doc-section-item">
+            <td>
+                  <code><span title="tuple">tuple</span>[<span title="jax.Array">Array</span>, <span title="dict">dict</span>[<span title="str">str</span>, <span title="jax.Array">Array</span>], <span title="dict">dict</span>]</code>
+            </td>
+            <td>
+              <div class="doc-md-description">
+                <ul>
+<li><code>lm_rho</code> — the gain ratio of the returned trial.</li>
+</ul>
+              </div>
+            </td>
+          </tr>
+          <tr class="doc-section-item">
+            <td>
+                  <code><span title="tuple">tuple</span>[<span title="jax.Array">Array</span>, <span title="dict">dict</span>[<span title="str">str</span>, <span title="jax.Array">Array</span>], <span title="dict">dict</span>]</code>
+            </td>
+            <td>
+              <div class="doc-md-description">
+                <ul>
+<li><code>lm_radius</code> — the radius for the next step's solve, in the scaled
+norm <span class="arithmatex">\(\lVert Dx\rVert\)</span>, also written to the returned <code>ls_state</code>.</li>
+</ul>
+              </div>
+            </td>
+          </tr>
+          <tr class="doc-section-item">
+            <td>
+                  <code><span title="tuple">tuple</span>[<span title="jax.Array">Array</span>, <span title="dict">dict</span>[<span title="str">str</span>, <span title="jax.Array">Array</span>], <span title="dict">dict</span>]</code>
+            </td>
+            <td>
+              <div class="doc-md-description">
+                <ul>
+<li><code>lm_hit</code> — whether the returned step lies on the trust-region
+boundary, i.e. was damped onto it (<span class="arithmatex">\(\lambda &gt; 0\)</span>, so
+<span class="arithmatex">\(\lvert\lVert Dx\rVert-\Delta\rvert\le\sigma\Delta\)</span>); <code>False</code> when
+the undamped step fitted inside the radius, or there was nothing to
+solve.</li>
+</ul>
+              </div>
+            </td>
+          </tr>
+      </tbody>
+    </table>
+
+
+<p><span class="doc-section-title">Raises:</span></p>
+    <table>
+      <thead>
+        <tr>
+          <th>Type</th>
+          <th>Description</th>
+        </tr>
+      </thead>
+      <tbody>
+          <tr class="doc-section-item">
+            <td>
+                  <code><span title="ValueError">ValueError</span></code>
+            </td>
+            <td>
+              <div class="doc-md-description">
+                <p>If <code>method</code> is not <code>"svd"</code> or <code>"lm"</code>.</p>
+              </div>
+            </td>
+          </tr>
+      </tbody>
+    </table>
+
+
+    </div>
+
+</div><!-- ::: geope.geope.build_pulse_expander -->
 
 <!-- geodesic_hamiltonian / get_geodesic_hamiltonian_fn are gone: the geodesic
 tangent is now `-manifold.log(point, target)`, read off the GeometricContext —
