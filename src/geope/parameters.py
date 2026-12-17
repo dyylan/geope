@@ -49,7 +49,8 @@ class Parameters:
         piecewise_steps: Number of piecewise-constant gate segments.
         delta_t: Duration of each segment, as the internal (dimensionless)
             float the optimisers consume. With units on it is ``1.0`` at
-            construction; assign a time quantity to change it.
+            construction; assign a time quantity to change it. Assignment
+            recomputes a live ``fidelity`` at the new duration.
         total_time: ``piecewise_steps * delta_t`` — invariant under subdivision.
         conversion: The `geope.units.Conversion` between physical and
             internal values when ``delta_t`` was given as a time quantity;
@@ -438,6 +439,14 @@ class Parameters:
         """``1 - fidelity``, or ``None`` before a run has computed it."""
         return None if self.fidelity is None else 1 - self.fidelity
 
+    @staticmethod
+    def _validate_delta_t(delta_t: float) -> float:
+        """Return ``delta_t`` as a float, raising unless it is positive."""
+        # `not x > 0` rather than `x <= 0`, so that NaN is rejected too.
+        if not delta_t > 0:
+            raise ValueError(f"delta_t must be positive, got {delta_t!r}.")
+        return float(delta_t)
+
     @property
     def total_time(self) -> float:
         """Total gate duration ``piecewise_steps * delta_t``."""
@@ -445,12 +454,22 @@ class Parameters:
 
     @property
     def delta_t(self) -> float:
-        """Segment duration as the internal float the optimisers consume.
+        r"""Segment duration as the internal float the optimisers consume.
 
         With units on this is the duration in units of the reference time
-        $1/\\omega_0$ — exactly ``1.0`` at construction — and the physical
+        $1/\omega_0$ — exactly ``1.0`` at construction — and the physical
         value is ``params.physical.delta_t``. Assign to change the duration:
         a positive float when units are off, a time quantity when they are on.
+
+        The optimisers pass it to their jitted steps as a traced argument, so a
+        new value needs no recompile; what assignment must keep in step is the
+        live ``fidelity``, which describes ``(parameters, delta_t)`` and is read
+        by an optimiser's convergence test before it takes a step. Left alone it
+        would describe the old duration, so it is recomputed here (one
+        propagator).
+
+        Raises:
+            ValueError: On assignment of a non-positive value.
         """
         return self._delta_t
 
@@ -463,9 +482,21 @@ class Parameters:
             internal = value
         if np.ndim(internal) != 0:
             raise UnitsError(f"`delta_t` must be a scalar; got {value!r}.")
-        if not internal > 0:
-            raise ValueError(f"delta_t must be positive, got {value!r}.")
-        self._delta_t = float(internal)
+        self._set_internal_delta_t(internal)
+
+    def _set_internal_delta_t(self, value: float) -> None:
+        """Set the internal duration and refresh any live ``fidelity``.
+
+        The entry point for rescalings that are already internal (subdivision),
+        where the public setter would demand a time quantity under units.
+        """
+        self._delta_t = self._validate_delta_t(value)
+        # `getattr`: the public setter also runs from `__init__`, before
+        # `fidelity` and `manifold` exist.
+        if getattr(self, "fidelity", None) is not None:
+            self.fidelity = self.manifold.fidelity_at(
+                self.free(), jnp.asarray(self._delta_t, jnp.float64)
+            )
 
     @property
     def physical(self) -> PhysicalView:
@@ -515,11 +546,13 @@ class Parameters:
 
     @property
     def basis_coefficients(self) -> np.ndarray | None:
-        """Current parameters mapped through ``param_transform`` if set.
+        r"""Hamiltonian amplitudes $c$ in $H_g = \sum_k c_{g,k} G_k$.
 
-        Returns the induced basis coefficients corresponding to the
-        current ``self.parameters``. If ``param_transform`` is ``None``
-        this is just the current parameters.
+        The current parameters mapped through ``param_transform`` when one is
+        set, and the parameters themselves otherwise. These are amplitudes, not
+        rotation angles: the segment is $\exp(-i\,\Delta t\,H_g)$, so the
+        duration :attr:`delta_t` is a separate quantity and is deliberately
+        *not* folded in here.
         """
         if self.param_transform is not None:
             parameters = jnp.asarray(self.parameters)

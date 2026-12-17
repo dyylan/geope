@@ -532,12 +532,13 @@ class Gecko:
         if multiplier == 1:
             return
         self.params.piecewise_steps = self.params.piecewise_steps * multiplier
-        # Written to the internal float directly: with units on, the public
-        # setter expects a time quantity, and this is an internal rescaling.
-        self.params._delta_t = self.params.delta_t / multiplier
         self.params.parameters = np.repeat(
             np.asarray(self.params.parameters), multiplier, axis=0
         )
+        # Last, and through the internal setter: it rescores the live fidelity
+        # on the current parameters, which must already be the subdivided pulse,
+        # and with units on the public setter would demand a time quantity.
+        self.params._set_internal_delta_t(self.params.delta_t / multiplier)
 
     def _null_space_optimisation(
         self,
@@ -602,11 +603,10 @@ class Gecko:
         try:
             cost_fn = objective.build(self.params)
         except Exception:
-            (
-                self.params.parameters,
-                self.params.piecewise_steps,
-                self.params.delta_t,
-            ) = previous
+            # `_set_internal_delta_t`, not the public setter: the saved value is
+            # the internal float, which the setter would reject under units.
+            self.params.parameters, self.params.piecewise_steps = previous[:2]
+            self.params._set_internal_delta_t(previous[2])
             raise
         names = objective.names
         step = _null_space_gradient_step(cost_fn)
@@ -692,18 +692,20 @@ class Gecko:
             fid = fid_of_params(free_params, delta_t)
 
             c += 1
-            print(
-                f"[{c}/{max_steps}] [Fidelity = {fid}] {label} : cost = {diff} (aim = {diff_tol})                      ",
-                end="\r",
-            )
+            if self.verbose:
+                print(
+                    f"[{c}/{max_steps}] [Fidelity = {fid}] {label} : cost = {diff} (aim = {diff_tol})                      ",
+                    end="\r",
+                )
 
             # Run user callbacks at the end of the iteration; stop early if any
             # requests it.
             if not run_callbacks(cbs, c, self.history, self):
                 break
-        print(
-            f"[{c}/{max_steps}] [Fidelity = {fid}] {label} : cost = {diff} (aim = {diff_tol})                        "
-        )
+        if self.verbose:
+            print(
+                f"[{c}/{max_steps}] [Fidelity = {fid}] {label} : cost = {diff} (aim = {diff_tol})                        "
+            )
         success = diff_tol >= diff
         if self._real_params:
             new_params = np.array([np.real(p) for p in free_params])
