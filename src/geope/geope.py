@@ -1200,29 +1200,29 @@ def least_squares(
 
         * ``residual`` — $\lVert A x - b\rVert_2$.
         * ``residual_rel`` — $\lVert A x-b\rVert_2/\lVert b\rVert_2$, in
-          $[0, 1]$; ``0.0`` when $\lVert b\rVert_2$ vanishes. This is the
-          headline number: it measures how much of the geodesic direction lies
-          outside the controllable subspace, and is comparable across steps and
-          across problems.
+            $[0, 1]$; ``0.0`` when $\lVert b\rVert_2$ vanishes. This is the
+            headline number: it measures how much of the geodesic direction lies
+            outside the controllable subspace, and is comparable across steps and
+            across problems.
         * ``rank`` — the numerical rank of $A$ under the cutoff (for ``"lm"``,
-          of the scaled $AD^{-1}$ it factors).
+            of the scaled $AD^{-1}$ it factors).
         * ``cond`` — $\sigma_0/\sigma_{\text{rank}-1}$, the condition number
-          over the singular values retained above the cutoff, i.e. the
-          effective conditioning of the solve (for ``"lm"``, of $AD^{-1}$).
+            over the singular values retained above the cutoff, i.e. the
+            effective conditioning of the solve (for ``"lm"``, of $AD^{-1}$).
 
         and, for ``"lm"`` only,
 
         * ``damping`` — the $\lambda$ that produced $x$; ``0.0`` for an
-          undamped step.
+            undamped step.
         * ``lm_iter`` — the number of trial steps evaluated.
         * ``lm_rho`` — the gain ratio of the returned trial.
         * ``lm_radius`` — the radius for the next step's solve, in the scaled
-          norm $\lVert Dx\rVert$, also written to the returned ``ls_state``.
+            norm $\lVert Dx\rVert$, also written to the returned ``ls_state``.
         * ``lm_hit`` — whether the returned step lies on the trust-region
-          boundary, i.e. was damped onto it ($\lambda > 0$, so
-          $\lvert\lVert Dx\rVert-\Delta\rvert\le\sigma\Delta$); ``False`` when
-          the undamped step fitted inside the radius, or there was nothing to
-          solve.
+            boundary, i.e. was damped onto it ($\lambda > 0$, so
+            $\lvert\lVert Dx\rVert-\Delta\rvert\le\sigma\Delta$); ``False`` when
+            the undamped step fitted inside the radius, or there was nothing to
+            solve.
 
     Raises:
         ValueError: If ``method`` is not ``"svd"`` or ``"lm"``.
