@@ -1,4 +1,4 @@
-from . import line_searches, optimizers
+from . import line_searches, objectives, optimizers, units
 from .gecko import (
     Gecko,
 )
@@ -37,6 +37,19 @@ from .line_searches import (
     LineSearchResult,
     QuadraticArmijo,
 )
+from .objectives import (
+    BoundMidpoint,
+    BoundViolation,
+    CustomObjective,
+    FrequencyFilter,
+    Objective,
+    PeakAmplitude,
+    PulseLength,
+    Robustness,
+    Smoothness,
+    SpectralPower,
+    WeightedSum,
+)
 from .optimizers import (
     LBFGS,
     Adam,
@@ -49,6 +62,11 @@ from .optimizers import (
 )
 from .parameters import (
     Parameters,
+)
+from .units import (
+    Quantity,
+    Unit,
+    UnitsError,
 )
 from .utils import (
     History,
