@@ -6,8 +6,9 @@ Jacobian null space to improve a secondary objective while preserving fidelity.
 
 Tested items:
   Functions (geope.gecko):
-    - find_null_space
-    - _null_space_gradient_step
+    - find_row_space
+    - _orthonormal_range
+    - _row_space_gradient_step
   Classes:
     - Gecko (including ``optimize`` over weighted sums of objectives)
 
@@ -23,8 +24,9 @@ jax.config.update("jax_enable_x64", True)
 
 from geope.gecko import (
     Gecko,
-    _null_space_gradient_step,
-    find_null_space,
+    _orthonormal_range,
+    _row_space_gradient_step,
+    find_row_space,
 )
 from geope.geope import Geope
 from geope.grape import Grape
@@ -122,21 +124,24 @@ def geope_2q(params_2q):
 
 
 # ---------------------------------------------------------------------------
-# Tests — find_null_space
+# Tests — find_row_space
 # ---------------------------------------------------------------------------
 
 
-class TestFindNullSpace:
+class TestFindRowSpace:
     def test_rank_deficient(self):
-        """Rank-2 matrix in 3-col space ⇒ 1-D null space."""
+        """Rank-2 matrix in 3-col space ⇒ the null direction's column is zeroed."""
         omegas = jnp.array(
             [
                 [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 0.0]],
             ]
         )
-        vh, num = find_null_space(omegas, None)
+        row_space, num = find_row_space(omegas, None)
         assert int(num) == 2
-        assert vh.shape[0] == 3
+        assert row_space.shape == (3, 3)
+        np.testing.assert_allclose(
+            row_space @ row_space.T, np.diag([1.0, 1.0, 0.0]), atol=1e-14
+        )
 
     def test_full_rank(self):
         omegas = jnp.array(
@@ -144,34 +149,53 @@ class TestFindNullSpace:
                 [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]],
             ]
         )
-        _, num = find_null_space(omegas, None)
+        _, num = find_row_space(omegas, None)
         assert int(num) == 3
 
-    def test_with_expander(self):
+    def test_basis_is_thin_and_spans_the_row_space(self):
+        rng = np.random.default_rng(0)
+        # 4 gates of 5 parameters each, in a 3-dimensional algebra.
+        omegas = jnp.asarray(rng.normal(size=(4, 5, 3)))
+        row_space, num = find_row_space(omegas, None)
+        assert int(num) == 3
+        assert row_space.shape == (20, 3)
+        np.testing.assert_allclose(row_space.T @ row_space, np.eye(3), atol=1e-14)
+        jac = np.concatenate(omegas, axis=0).T
+        np.testing.assert_allclose(jac @ row_space @ row_space.T, jac, atol=1e-13)
+
+    def test_with_constraints(self):
         omegas = jnp.array(
             [
                 [[1.0, 0.0], [0.0, 1.0]],
             ]
         )
-        expander = jnp.eye(2)
-        _, num = find_null_space(omegas, expander)
-        assert int(num) == 2
+        # The two parameters are tied, leaving one feasible direction.
+        feasible = _orthonormal_range(jnp.ones((2, 1)))
+        row_space, num = find_row_space(omegas, feasible)
+        assert int(num) == 1
+        assert row_space.shape == (1, 1)
 
     def test_all_zero_matrix(self):
-        """All-zero matrix has rank 0."""
+        """All-zero matrix has rank 0, and an empty row space."""
         omegas = jnp.zeros((1, 3, 4))
-        _, num = find_null_space(omegas, None)
+        row_space, num = find_row_space(omegas, None)
         assert int(num) == 0
+        assert not np.any(row_space)
 
-    def test_returns_vh_and_num(self):
-        omegas = jnp.array(
-            [
-                [[1.0, 2.0], [3.0, 4.0]],
-            ]
+
+class TestOrthonormalRange:
+    def test_drops_dependent_columns(self):
+        rng = np.random.default_rng(2)
+        expander = rng.normal(size=(8, 3)) @ rng.normal(size=(3, 5))
+        q, inv_s = _orthonormal_range(expander)
+        assert q.shape == (8, 3)
+        np.testing.assert_allclose(q.T @ q, np.eye(3), atol=1e-14)
+        np.testing.assert_allclose(q @ (q.T @ expander), expander, atol=1e-13)
+        # inv_s measures a move in the expander's own coordinates.
+        x = rng.normal(size=3)
+        assert float(jnp.linalg.norm(inv_s * x)) == pytest.approx(
+            np.linalg.norm(np.linalg.pinv(expander) @ q @ x)
         )
-        vh, num = find_null_space(omegas, None)
-        assert vh.ndim == 2
-        assert num.ndim == 0  # scalar
 
 
 # ---------------------------------------------------------------------------
@@ -183,22 +207,23 @@ def _quartic(phi):
     return jnp.sum(phi**4)
 
 
-class TestNullSpaceGradientStep:
+class TestRowSpaceGradientStep:
     """The one step every objective, and every weighted sum, goes through."""
 
     def _inputs(self, n_gates=3, n_params=4, n_null=5):
+        """A pulse, and orthonormal bases of a row space and its null space."""
         rng = np.random.default_rng(1)
         phi = jnp.asarray(rng.normal(size=(n_gates, n_params)))
         q, _ = np.linalg.qr(rng.normal(size=(phi.size, phi.size)))
-        return phi, jnp.asarray(q[:, :n_null])
+        return phi, jnp.asarray(q[:, n_null:]), jnp.asarray(q[:, :n_null])
 
     def _step(self, objective):
-        return _null_space_gradient_step(as_weighted_sum(objective).build(None))
+        return _row_space_gradient_step(as_weighted_sum(objective).build(None))
 
     def test_returns_the_moved_pulse_and_the_costs_at_the_old_one(self):
-        phi, ns = self._inputs()
+        phi, rs, _ = self._inputs()
         objective = Smoothness() + 2.0 * CustomObjective(_quartic, "quartic")
-        new_phi, total, values = self._step(objective)(phi, ns, None, 0.01)
+        new_phi, total, values = self._step(objective)(phi, rs, None, 0.01)
         assert new_phi.shape == phi.shape
         assert values.shape == (2,)
         smooth = Smoothness().build(None)(phi)
@@ -206,17 +231,17 @@ class TestNullSpaceGradientStep:
         assert total == pytest.approx(float(smooth + 2.0 * _quartic(phi)))
 
     def test_moves_a_fixed_length_inside_the_null_space(self):
-        phi, ns = self._inputs()
-        new_phi, _, _ = self._step(Smoothness())(phi, ns, None, 0.03)
+        phi, rs, ns = self._inputs()
+        new_phi, _, _ = self._step(Smoothness())(phi, rs, None, 0.03)
         update = (new_phi - phi).reshape(-1)
         assert float(jnp.linalg.norm(update)) == pytest.approx(0.03)
         # Orthonormal null-space basis: the update is its own projection.
         np.testing.assert_allclose(ns @ (ns.T @ update), update, atol=1e-14)
 
     def test_direction_of_a_sum_is_the_projected_weighted_gradient(self):
-        phi, ns = self._inputs()
+        phi, rs, ns = self._inputs()
         objective = 0.7 * Smoothness() + 0.2 * CustomObjective(_quartic, "quartic")
-        new_phi, _, _ = self._step(objective)(phi, ns, None, 0.01)
+        new_phi, _, _ = self._step(objective)(phi, rs, None, 0.01)
         gradient = 0.7 * jax.grad(Smoothness().build(None))(phi) + 0.2 * jax.grad(
             _quartic
         )(phi)
@@ -224,11 +249,30 @@ class TestNullSpaceGradientStep:
         expected = 0.01 * direction / jnp.linalg.norm(direction)
         np.testing.assert_allclose((new_phi - phi).reshape(-1), expected, atol=1e-14)
 
-    def test_with_expander(self):
-        phi, ns = self._inputs()
-        expander = jnp.eye(phi.size)
-        new_phi, _, _ = self._step(Smoothness())(phi, ns, expander, 0.01)
-        assert new_phi.shape == phi.shape
+    @pytest.mark.parametrize("n_free, expander_rank", [(9, 9), (10, 7)])
+    def test_with_constraints_matches_least_squares_on_the_null_basis(
+        self, n_free, expander_rank
+    ):
+        """The step equals the explicit null-basis solve, length included."""
+        phi, _, _ = self._inputs()
+        rng = np.random.default_rng(3)
+        omegas = rng.normal(size=(3, 4, 5))
+        # Neither orthonormal nor, in the second case, of full column rank.
+        expander = rng.normal(size=(12, expander_rank)) @ rng.normal(
+            size=(expander_rank, n_free)
+        )
+
+        feasible = _orthonormal_range(expander)
+        row_space, num = find_row_space(jnp.asarray(omegas), feasible)
+        new_phi, _, _ = self._step(Smoothness())(phi, row_space, feasible, 0.01)
+
+        jac = np.concatenate(omegas, axis=0).T @ expander
+        _, _, vh = np.linalg.svd(jac, full_matrices=True)
+        ns = expander @ vh[int(num) :].T
+        gradient = np.asarray(jax.grad(Smoothness().build(None))(phi)).reshape(-1)
+        x = np.linalg.lstsq(ns, -gradient, rcond=1e-12)[0]
+        expected = ns @ (0.01 * x / np.linalg.norm(x))
+        np.testing.assert_allclose((new_phi - phi).reshape(-1), expected, atol=1e-13)
 
 
 # ---------------------------------------------------------------------------
@@ -281,6 +325,12 @@ class TestGecko:
         assert g.params.piecewise_steps == new_steps
         assert g.params.parameters.shape[0] == new_steps
 
+    def test_empty_null_space_is_detected(self, params_2q):
+        # One segment of 9 controls that generate the whole algebra: the
+        # Jacobian has full column rank, so there is no direction left to move.
+        with pytest.raises(AssertionError, match="Nullspace is empty"):
+            Gecko(params_2q).smooth(max_smoothing_steps=5)
+
     def test_smooth_respects_verbose(self, params_2q, capsys):
         g = Geope(params_2q)
         g.optimize(max_steps=400, precision=0.9999)
@@ -323,7 +373,12 @@ class TestGecko:
         f0 = float(g.params.fidelity)
         gk = Gecko(g.params)
         assert gk._real_params is True
-        gk.speed(parameter_indices=(0,), max_optimization_steps=10)
+        # Two segments: one alone has a full-rank Jacobian, so no null space.
+        gk.speed(
+            parameter_indices=(0,),
+            piecewise_steps_multiplier=2,
+            max_optimization_steps=10,
+        )
         assert abs(float(gk.params.fidelity) - f0) < 5e-3
 
     def test_experimental_params_mode_rewraps(
