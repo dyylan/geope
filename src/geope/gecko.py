@@ -585,27 +585,34 @@ class Gecko:
 
         Raises:
             TypeError: If ``objective`` is not an `Objective` or `WeightedSum`.
+            ValueError: If the null space is empty, so that no move preserves
+                the unitary.
         """
         objective = as_weighted_sum(objective)
         label = objective.label if label is None else label
 
         # Subdivide first: an objective may close over the subdivided duration.
         # If it fails to build (a bad label, label-keyed bounds under
-        # ``param_transform``), undo the subdivision so the error leaves the
-        # shared Parameters as it found them.
+        # ``param_transform``), or the null space turns out to be empty, undo
+        # the subdivision so the error leaves the shared Parameters as it found
+        # them.
         previous = (
             self.params.parameters,
             self.params.piecewise_steps,
             self.params.delta_t,
         )
-        self._subdivide(piecewise_steps_multiplier)
-        try:
-            cost_fn = objective.build(self.params)
-        except Exception:
+
+        def undo_subdivision():
             # `_set_internal_delta_t`, not the public setter: the saved value is
             # the internal float, which the setter would reject under units.
             self.params.parameters, self.params.piecewise_steps = previous[:2]
             self.params._set_internal_delta_t(previous[2])
+
+        self._subdivide(piecewise_steps_multiplier)
+        try:
+            cost_fn = objective.build(self.params)
+        except Exception:
+            undo_subdivision()
             raise
         names = objective.names
         step = _row_space_gradient_step(cost_fn)
@@ -678,7 +685,14 @@ class Gecko:
 
             # ``num`` is the rank: the null space is what is left of the
             # feasible directions once the row space is taken out.
-            assert num < row_space.shape[0], "Nullspace is empty!"
+            n_free = row_space.shape[0]
+            if num == n_free:
+                undo_subdivision()
+                raise ValueError(
+                    f"Null space is empty: {n_free} free parameters, rank {num}. "
+                    "Increase piecewise_steps (or piecewise_steps_multiplier), "
+                    "or enlarge the control basis."
+                )
 
             proj_params, total, values = step(proj_params, row_space, feasible, rate)
             diff = float(total)

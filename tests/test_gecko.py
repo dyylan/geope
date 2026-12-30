@@ -44,6 +44,7 @@ from geope.parameters import Parameters
 from geope.utils import (
     construct_full_pauli_basis,
     construct_Heisenberg_pauli_basis,
+    construct_restricted_pauli_basis,
 )
 
 
@@ -328,8 +329,38 @@ class TestGecko:
     def test_empty_null_space_is_detected(self, params_2q):
         # One segment of 9 controls that generate the whole algebra: the
         # Jacobian has full column rank, so there is no direction left to move.
-        with pytest.raises(AssertionError, match="Nullspace is empty"):
+        with pytest.raises(ValueError, match="9 free parameters, rank 9"):
             Gecko(params_2q).smooth(max_smoothing_steps=5)
+
+    def test_empty_null_space_counts_only_unconstrained_parameters(
+        self, cnot, full_basis_2q, projected_basis_2q
+    ):
+        # Tying two of the 9 controls leaves 8 free parameters.
+        params = _params_2q(
+            cnot,
+            full_basis_2q,
+            projected_basis_2q,
+            constraints=[{1: {"x": 1.0}, 2: {"x": -1.0}}],
+        )
+        with pytest.raises(ValueError, match="8 free parameters, rank 8"):
+            Gecko(params).smooth(max_smoothing_steps=5)
+
+    def test_an_empty_null_space_leaves_the_parameters_untouched(
+        self, cnot, full_basis_2q
+    ):
+        # 5 controls over 2 segments: 10 parameters, still below dim su(4) = 15.
+        basis = construct_restricted_pauli_basis(
+            2, {1: ["x", "y"], 2: ["x", "y"], (1, 2): ["zz"]}
+        )
+        params = _params_2q(cnot, full_basis_2q, basis, init_spread=0.5)
+        parameters = params.parameters
+        params.fidelity = fidelity = _fidelity_now(params)
+        with pytest.raises(ValueError, match="10 free parameters, rank 10"):
+            Gecko(params).smooth(piecewise_steps_multiplier=2, max_smoothing_steps=5)
+        assert params.parameters is parameters
+        assert params.piecewise_steps == 1
+        assert params.delta_t == 1.0
+        assert float(params.fidelity) == pytest.approx(fidelity, abs=1e-13)
 
     def test_smooth_respects_verbose(self, params_2q, capsys):
         g = Geope(params_2q)

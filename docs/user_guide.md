@@ -1057,7 +1057,7 @@ gk.costs    # {'smoothness': ..., 'peak_amplitude': ..., 'robustness': ...}
 
 The null-space basis itself is never formed, so without constraints the time per iteration is linear in the number of pulse parameters $N_g K_P$. With constraints, ω and ∇C are first expressed in an orthonormal basis $Q$ for the range of the expander (computed once, before the loop), the step is mapped back through $Q$, and $\|x\|$ is measured in the expander's coordinates.
 
-If the objective fails to build (an unknown label, label-keyed bounds under `param_transform`), the subdivision of step 1 is undone before the error propagates.
+If the rank of ω equals the number of free parameters, the null space is empty and no move preserves the unitary, so a `ValueError` is raised: use more segments (`piecewise_steps_multiplier`) or a larger control basis. If that happens, or the objective fails to build (an unknown label, label-keyed bounds under `param_transform`), the subdivision of step 1 is undone before the error propagates.
 
 ## Parameter spaces and index mappings
 
