@@ -8,7 +8,6 @@ from jax import Array
 jax.config.update("jax_enable_x64", True)
 
 from collections.abc import Callable
-from functools import partial
 
 from .geope import build_pulse_expander
 from .objectives import (
@@ -556,7 +555,7 @@ class Gecko:
         Subdivides the pulse, builds ``objective`` against the subdivided
         `Parameters`, then iteratively takes a fixed-length step of ``rate``
         along the null-space projection of the negative cost gradient
-        (:func:`_null_space_gradient_step`), preserving fidelity to first order.
+        (:func:`_row_space_gradient_step`), preserving fidelity to first order.
 
         Args:
             objective: An `Objective` or a `WeightedSum` of objectives.
@@ -586,30 +585,37 @@ class Gecko:
 
         Raises:
             TypeError: If ``objective`` is not an `Objective` or `WeightedSum`.
+            ValueError: If the null space is empty, so that no move preserves
+                the unitary.
         """
         objective = as_weighted_sum(objective)
         label = objective.label if label is None else label
 
         # Subdivide first: an objective may close over the subdivided duration.
         # If it fails to build (a bad label, label-keyed bounds under
-        # ``param_transform``), undo the subdivision so the error leaves the
-        # shared Parameters as it found them.
+        # ``param_transform``), or the null space turns out to be empty, undo
+        # the subdivision so the error leaves the shared Parameters as it found
+        # them.
         previous = (
             self.params.parameters,
             self.params.piecewise_steps,
             self.params.delta_t,
         )
-        self._subdivide(piecewise_steps_multiplier)
-        try:
-            cost_fn = objective.build(self.params)
-        except Exception:
+
+        def undo_subdivision():
             # `_set_internal_delta_t`, not the public setter: the saved value is
             # the internal float, which the setter would reject under units.
             self.params.parameters, self.params.piecewise_steps = previous[:2]
             self.params._set_internal_delta_t(previous[2])
+
+        self._subdivide(piecewise_steps_multiplier)
+        try:
+            cost_fn = objective.build(self.params)
+        except Exception:
+            undo_subdivision()
             raise
         names = objective.names
-        step = _null_space_gradient_step(cost_fn)
+        step = _row_space_gradient_step(cost_fn)
 
         _dtype = jnp.float64 if self._real_params else jnp.complex128
         if self._real_params:
@@ -658,6 +664,9 @@ class Gecko:
             )
         else:
             expander = None
+        # The expander is fixed for the whole pass, so its (cubic) SVD is paid
+        # once here and not once per iteration.
+        feasible = _orthonormal_range(expander) if expander is not None else None
         fid = self.params.fidelity
         # A ``GeometricContext`` is trace-time only, so the context-reading
         # closure has to be jitted here rather than memoised on the manifold;
@@ -672,12 +681,20 @@ class Gecko:
         omegas_fn = jax.jit(lambda fp, dt: manifold.context(fp, dt).omegas)
         fid_of_params = manifold.fidelity_at
         while (diff > diff_tol) and (c < max_steps):
-            vh, num = find_null_space(omegas_fn(free_params, delta_t), expander)
+            row_space, num = find_row_space(omegas_fn(free_params, delta_t), feasible)
 
-            assert num > 0, "Nullspace is empty!"
-            null_space = vh[num:, :].T.conj()
+            # ``num`` is the rank: the null space is what is left of the
+            # feasible directions once the row space is taken out.
+            n_free = row_space.shape[0]
+            if num == n_free:
+                undo_subdivision()
+                raise ValueError(
+                    f"Null space is empty: {n_free} free parameters, rank {num}. "
+                    "Increase piecewise_steps (or piecewise_steps_multiplier), "
+                    "or enlarge the control basis."
+                )
 
-            proj_params, total, values = step(proj_params, null_space, expander, rate)
+            proj_params, total, values = step(proj_params, row_space, feasible, rate)
             diff = float(total)
             self.costs = dict(zip(names, np.asarray(values).tolist()))
 
@@ -722,22 +739,46 @@ class Gecko:
         return success, c
 
 
-def _null_space_gradient_step(
+def _orthonormal_range(expander: Array) -> tuple[Array, Array]:
+    """Orthonormalise the directions a constraint expander can reach.
+
+    Args:
+        expander: Constraint expansion ``Array`` of shape ``(N, n_free)``.
+
+    Returns:
+        A tuple ``(q, inv_s)``: ``q`` is an orthonormal basis, in columns, for
+        the range of ``expander``, and ``inv_s`` the reciprocals of the matching
+        singular values. For a move ``q @ x``, ``norm(inv_s * x)`` is its length
+        in the expander's own coordinates.
+    """
+    q, s, _ = np.linalg.svd(np.asarray(expander), full_matrices=False)
+    keep = s > s.max() * np.finfo(s.dtype).eps * max(expander.shape)
+    return jnp.asarray(q[:, keep]), jnp.asarray(1.0 / s[keep])
+
+
+def _row_space_gradient_step(
     cost_fn: Callable[[Array], tuple[Array, Array]],
 ) -> Callable[..., tuple[Array, Array, Array]]:
     """Build the one null-space step every objective shares.
 
-    The step solves ``x = lstsq(N, -grad C)`` — the null-space coordinates of
-    the projected negative gradient — and moves a fixed length ``rate`` along
-    ``N x``. The direction is linear in the gradient, so for a weighted sum it
-    is the normalised projection of $\\sum_i w_i \\nabla c_i$.
+    The step projects the negative gradient onto the null space by removing its
+    row-space part, ``x = V V^H g - g``, and moves a fixed length ``rate`` along
+    ``x``. ``V`` has at most as many columns as the Lie algebra has dimensions,
+    so without constraints the cost is linear in the number of pulse parameters;
+    the null-space basis itself is never formed. The direction is linear in the
+    gradient, so for a weighted sum it is the normalised projection of
+    $\\sum_i w_i \\nabla c_i$.
+
+    Under constraints the projection happens in the orthonormal basis of
+    :func:`_orthonormal_range`, and the length is measured in the expander's
+    coordinates.
 
     Args:
         cost_fn: ``cost_fn(phi) -> (total, values)`` on the real projected
             pulse, as returned by `WeightedSum.build`.
 
     Returns:
-        A JIT-compiled callable ``step(phi, null_space, expander, rate) ->
+        A JIT-compiled callable ``step(phi, row_space, feasible, rate) ->
         (new_phi, total, values)``, with ``total`` and ``values`` evaluated at
         the incoming ``phi``. ``rate`` is traced, so changing it does not
         recompile.
@@ -745,45 +786,50 @@ def _null_space_gradient_step(
     value_and_grad = jax.value_and_grad(cost_fn, has_aux=True)
 
     @jax.jit
-    def step(phi, null_space, expander, rate):
-        ns = expander @ null_space if expander is not None else null_space
+    def step(phi, row_space, feasible, rate):
         (total, values), grad = value_and_grad(jnp.real(phi).astype(jnp.float64))
-        x, _, _, _ = jnp.linalg.lstsq(ns, -grad.reshape(-1))
-        update = ns @ (rate * x / (jnp.linalg.norm(x) + 1e-12))
+        g = grad.reshape(-1)
+        if feasible is not None:
+            g = feasible[0].T @ g
+        x = row_space @ (row_space.T.conj() @ g) - g
+        if feasible is None:
+            update = rate * x / (jnp.linalg.norm(x) + 1e-12)
+        else:
+            length = jnp.linalg.norm(feasible[1] * x)
+            update = feasible[0] @ (rate * x / (length + 1e-12))
         return phi + update.reshape(phi.shape), total, values
 
     return step
 
 
-@partial(jax.jit, static_argnames=("rcond"))
-def find_null_space(
+@jax.jit
+def find_row_space(
     omegas_steps_phis: Array,
-    expander: Array | None,
-    rcond: float | None = None,
-) -> tuple[Array, int]:
-    """Find the null space of the Jacobian omega matrix.
+    feasible: tuple[Array, Array] | None,
+) -> tuple[Array, Array]:
+    """Find the row space of the Jacobian omega matrix.
 
-    Performs an SVD and identifies the right singular vectors
-    whose singular values fall below a tolerance.
+    The null space is its orthogonal complement. A thin SVD is enough to get
+    the row space, so without constraints the cost is linear in the number of
+    pulse parameters.
 
     Args:
         omegas_steps_phis: Omega ``Array`` matrices from the Jacobian,
             one per gate segment.
-        expander: Optional constraint expansion ``Array``, or ``None``.
-        rcond: Relative condition number cutoff. Defaults to machine
-            epsilon times the larger matrix dimension.
+        feasible: The constrained directions, as returned by
+            :func:`_orthonormal_range`, or ``None`` without constraints.
 
     Returns:
-        A tuple ``(vh, num)`` where ``vh`` is the right singular
-        vectors ``Array`` and ``num`` is the rank (number of
-        non-null singular values).
+        A tuple ``(row_space, num)`` where ``num`` is the rank (number of
+        singular values above machine epsilon times the larger matrix
+        dimension, relative to the largest) and ``row_space`` holds the right
+        singular vectors in its columns. Columns past the rank are zeroed, not
+        dropped, so a change in rank does not change the shape and trigger a
+        recompile.
     """
-    comb_vecs_T = jnp.concatenate(omegas_steps_phis, axis=0).T
-    comb_vecs_T = comb_vecs_T @ expander if expander is not None else comb_vecs_T
-    u, s, vh = jax.scipy.linalg.svd(comb_vecs_T, full_matrices=True)
-    M, N = u.shape[0], vh.shape[1]
-    if rcond is None:
-        rcond = jnp.finfo(s.dtype).eps * max(M, N)
-    tol = jnp.amax(s) * rcond
-    num = jnp.sum(s > tol, dtype=int)
-    return vh, num
+    jac = jnp.concatenate(omegas_steps_phis, axis=0).T
+    if feasible is not None:
+        jac = jac @ feasible[0]
+    _, s, vh = jax.scipy.linalg.svd(jac, full_matrices=False)
+    keep = s > jnp.amax(s) * jnp.finfo(s.dtype).eps * max(jac.shape)
+    return vh.T.conj() * keep, jnp.sum(keep, dtype=int)

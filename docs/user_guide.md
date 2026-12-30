@@ -1045,16 +1045,19 @@ gk.costs    # {'smoothness': ..., 'peak_amplitude': ..., 'robustness': ...}
 3. Build the combined expander (pulse × linear-equality)
 4. For each iteration:
    a. Compute Jacobian projections ω
-   b. SVD of ω → null-space basis N (right-singular vectors below the rank)
+   b. Thin SVD of ω → row-space basis V (right-singular vectors up to the rank)
    c. Compute the cost gradient ∇C(φ) (and each cᵢ, reported in gecko.costs)
-   d. Project the negative gradient onto the null space:
-        x = lstsq(N, -∇C)
-   e. Step: φ ← φ + rate · N·x / ||x||
+   d. Project the negative gradient onto the null space, by removing its
+      row-space part:
+        x = V Vᴴ ∇C − ∇C
+   e. Step: φ ← φ + rate · x / ||x||
    f. Enforce pulse templates if applicable
    g. Recompute fidelity (preserved to first order)
 ```
 
-If the objective fails to build (an unknown label, label-keyed bounds under `param_transform`), the subdivision of step 1 is undone before the error propagates.
+The null-space basis itself is never formed, so without constraints the time per iteration is linear in the number of pulse parameters $N_g K_P$. With constraints, ω and ∇C are first expressed in an orthonormal basis $Q$ for the range of the expander (computed once, before the loop), the step is mapped back through $Q$, and $\|x\|$ is measured in the expander's coordinates.
+
+If the rank of ω equals the number of free parameters, the null space is empty and no move preserves the unitary, so a `ValueError` is raised: use more segments (`piecewise_steps_multiplier`) or a larger control basis. If that happens, or the objective fails to build (an unknown label, label-keyed bounds under `param_transform`), the subdivision of step 1 is undone before the error propagates.
 
 ## Parameter spaces and index mappings
 
