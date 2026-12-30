@@ -3505,15 +3505,17 @@ for <span class="arithmatex">\(m = 2\)</span> and 6 ms for <span class="arithmat
 3. Build the combined expander (pulse × linear-equality)
 4. For each iteration:
    a. Compute Jacobian projections ω
-   b. SVD of ω → null-space basis N (right-singular vectors below the rank)
+   b. Thin SVD of ω → row-space basis V (right-singular vectors up to the rank)
    c. Compute the cost gradient ∇C(φ) (and each cᵢ, reported in gecko.costs)
-   d. Project the negative gradient onto the null space:
-        x = lstsq(N, -∇C)
-   e. Step: φ ← φ + rate · N·x / ||x||
+   d. Project the negative gradient onto the null space, by removing its
+      row-space part:
+        x = V Vᴴ ∇C − ∇C
+   e. Step: φ ← φ + rate · x / ||x||
    f. Enforce pulse templates if applicable
    g. Recompute fidelity (preserved to first order)
 </code></pre></div>
-<p>If the objective fails to build (an unknown label, label-keyed bounds under <code>param_transform</code>), the subdivision of step 1 is undone before the error propagates.</p>
+<p>The null-space basis itself is never formed, so without constraints the time per iteration is linear in the number of pulse parameters <span class="arithmatex">\(N_g K_P\)</span>. With constraints, ω and ∇C are first expressed in an orthonormal basis <span class="arithmatex">\(Q\)</span> for the range of the expander (computed once, before the loop), the step is mapped back through <span class="arithmatex">\(Q\)</span>, and <span class="arithmatex">\(\|x\|\)</span> is measured in the expander's coordinates.</p>
+<p>If the rank of ω equals the number of free parameters, the null space is empty and no move preserves the unitary, so a <code>ValueError</code> is raised: use more segments (<code>piecewise_steps_multiplier</code>) or a larger control basis. If that happens, or the objective fails to build (an unknown label, label-keyed bounds under <code>param_transform</code>), the subdivision of step 1 is undone before the error propagates.</p>
 <h2 id="parameter-spaces-and-index-mappings">Parameter spaces and index mappings<a class="headerlink" href="#parameter-spaces-and-index-mappings" title="Permanent link">¤</a></h2>
 <p>The codebase uses three basis spaces with boolean masks mapping between them:</p>
 <div class="highlight"><pre><span></span><code>full_basis  (dim K_full)         — all generators
